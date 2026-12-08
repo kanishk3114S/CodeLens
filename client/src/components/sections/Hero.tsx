@@ -19,7 +19,7 @@ export default function Hero() {
               missed. Built for DSA practice, contest problems and interview prep.
             </p>
             <div className="btn-row">
-              <a className="btn btn--primary" href="#how">
+              <a className="btn btn--primary" href="/workspace">
                 Start analyzing
                 <Arrow />
               </a>
@@ -27,7 +27,7 @@ export default function Hero() {
                 See a sample report
               </a>
             </div>
-            <p className="hero__proof">Version 1 is in development for C++, Python, Java and JavaScript.</p>
+            <p className="hero__proof">For C++, Python, Java and JavaScript. Free account, your history stays private.</p>
           </div>
           <div
             className="hero__art span-6 start-7"

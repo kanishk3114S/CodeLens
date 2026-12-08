@@ -9,9 +9,9 @@ export default function FinalCTA() {
     <div className="closing__cta close--type">
       <div className="section-head">
         <h2 id="close-h">Don't just solve the problem. Understand your solution.</h2>
-        <p>Version 1 is being built for C++, Python, Java and JavaScript.</p>
+        <p>Open the workspace, paste a solution and get an honest read of it.</p>
       </div>
-      <a className="btn btn--primary btn--xl btn--wide" href="#how">
+      <a className="btn btn--primary btn--xl btn--wide" href="/workspace">
         Start analyzing
         <Arrow />
       </a>

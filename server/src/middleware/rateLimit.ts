@@ -1,0 +1,59 @@
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import type { Request } from 'express';
+
+const limited = (message: string) => ({ error: { code: 'rate_limited', message } });
+
+const base = { standardHeaders: 'draft-8' as const, legacyHeaders: false };
+
+/** Register and login, per IP. */
+export const authIpLimiter = rateLimit({
+  ...base,
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  message: limited('Too many attempts from this network. Please wait a few minutes and try again.'),
+});
+
+/** Login, per account (normalised email), to slow credential stuffing against one user. */
+export const loginAccountLimiter = rateLimit({
+  ...base,
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  keyGenerator: (req: Request) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    return email ? `acct:${email}` : `ip:${ipKeyGenerator(req.ip ?? '')}`;
+  },
+  message: limited('Too many sign-in attempts for this account. Please wait a few minutes and try again.'),
+});
+
+export const refreshLimiter = rateLimit({
+  ...base,
+  windowMs: 15 * 60 * 1000,
+  limit: 120,
+  message: limited('Too many session refreshes. Please wait a moment.'),
+});
+
+const perUser = (req: Request) => (req.userId ? `user:${req.userId}` : `ip:${ipKeyGenerator(req.ip ?? '')}`);
+
+export const executionLimiter = rateLimit({
+  ...base,
+  windowMs: 60 * 1000,
+  limit: 15,
+  keyGenerator: perUser,
+  message: limited('You are running code too often. Please wait a minute.'),
+});
+
+export const analysisLimiter = rateLimit({
+  ...base,
+  windowMs: 60 * 1000,
+  limit: 30,
+  keyGenerator: perUser,
+  message: limited('Too many analysis requests. Please wait a minute.'),
+});
+
+export const aiLimiter = rateLimit({
+  ...base,
+  windowMs: 60 * 60 * 1000,
+  limit: 30,
+  keyGenerator: perUser,
+  message: limited('You have reached the AI review limit for this hour.'),
+});

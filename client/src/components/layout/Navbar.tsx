@@ -1,4 +1,4 @@
-import { Chevron, MenuIcon } from '../ui/Icons';
+import { Chevron, MenuIcon, ThemeIcons } from '../ui/Icons';
 
 const examine = [
   { label: 'Run the program', line: 'Output, errors and exit code', href: '#product' },
@@ -70,7 +70,14 @@ export default function Navbar() {
           </div>
         </nav>
         <div className="nav__actions">
-          <a className="btn btn--primary" href="#how">
+          {/* src/client.ts wires it: aria-pressed follows the theme */}
+          <button className="theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Dark theme">
+            <ThemeIcons />
+          </button>
+          <a className="nav__link" href="/login">
+            Sign in
+          </a>
+          <a className="btn btn--primary" href="/workspace">
             Start analyzing
           </a>
         </div>

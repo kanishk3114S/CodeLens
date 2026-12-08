@@ -41,12 +41,12 @@
 
 /* ---------------------------------------------------------------- the product pictures' tokens */
 .ui {
-  --fx-bg: #f7f6f3;
-  --fx-surface: #ecebe7;
+  --fx-bg: var(--picture-bg);
+  --fx-surface: var(--picture-surface);
   --fx-ink: var(--p-ink);
   --fx-muted: var(--p-muted);
   --fx-accent: var(--p-accent);
-  --fx-accent-ink: #ffffff;
+  --fx-accent-ink: var(--p-accent-ink);
   --ui-font: var(--font-text);
   --ui-mono: var(--font-mono);
   --ui-radius: 6px;
@@ -242,3 +242,10 @@
 .cl-win__tag { margin-left: var(--s-2); }
 /* bracket punctuation in the code pictures (CodeLines): one step quieter than the names */
 .ui-code .p { color: var(--u-muted); }
+
+/* ---------------------------------------------------------------- the theme button in the bar */
+/* a tablet and a phone: the button stays beside the main action (the kit hides every other action) */
+@media (max-width: 1023px) {
+  .nav:not(.is-open) .nav__actions > .theme-toggle { display: inline-grid; }
+  .nav.is-open .nav__actions > .theme-toggle { justify-self: center; }
+}

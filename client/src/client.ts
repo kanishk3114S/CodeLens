@@ -1,3 +1,5 @@
+import { currentTheme, initTheme, toggleTheme } from './theme/theme';
+
 // Smooth scrolling for in-page links, and nothing else. The design kit keeps `scroll-behavior: auto`
 // on purpose: a CSS-wide smooth scroll also slows the scroll that keyboard focus causes, so a focused
 // control could still be off screen when it is drawn. Here only a click on a link to a section
@@ -29,3 +31,13 @@ document.addEventListener('click', (event) => {
   if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
   target.focus({ preventScroll: true });
 });
+
+// ---------------------------------------------------------------- theme
+// The <head> script already applied the theme; this wires the bar's button and keeps its state current.
+
+initTheme();
+const themeButtons = () => document.querySelectorAll<HTMLButtonElement>('[data-theme-toggle]');
+const syncThemeButtons = () => themeButtons().forEach((button) => button.setAttribute('aria-pressed', String(currentTheme() === 'dark')));
+syncThemeButtons();
+window.addEventListener('codelens:theme', syncThemeButtons);
+themeButtons().forEach((button) => button.addEventListener('click', () => toggleTheme()));

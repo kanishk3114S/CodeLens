@@ -1,0 +1,41 @@
+import 'dotenv/config';
+import { z } from 'zod';
+
+// Empty strings in a .env file mean "not set".
+const optional = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), schema.optional());
+
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  PORT: z.coerce.number().int().positive().default(4000),
+  MONGODB_URI: z.string().min(1, 'is required (for example mongodb://127.0.0.1:27017/codelens)'),
+  JWT_ACCESS_SECRET: z.string().min(32, 'must be at least 32 characters (use a long random value)'),
+  REFRESH_TOKEN_SECRET: z.string().min(32, 'must be at least 32 characters (use a long random value)'),
+  CLIENT_ORIGIN: z.string().url().default('http://localhost:5173'),
+  ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
+  BCRYPT_COST: z.coerce.number().int().min(10).max(15).default(12),
+  TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(0),
+
+  EXECUTION_PROVIDER: optional(z.enum(['judge0'])),
+  JUDGE0_BASE_URL: optional(z.string().url()),
+  JUDGE0_API_KEY: optional(z.string()),
+
+  AI_PROVIDER: optional(z.enum(['anthropic'])),
+  AI_API_KEY: optional(z.string()),
+  AI_MODEL: z.string().default('claude-opus-5-5'),
+});
+
+const parsed = schema.safeParse(process.env);
+if (!parsed.success) {
+  // Names and rules only: never print the values, which may be secrets.
+  const lines = parsed.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`);
+  console.error(`CodeLens server: invalid environment configuration\n${lines.join('\n')}\nSee server/.env.example.`);
+  process.exit(1);
+}
+
+export const env = parsed.data;
+export const isProduction = env.NODE_ENV === 'production';
+
+export const executionConfigured = Boolean(env.EXECUTION_PROVIDER === 'judge0' && env.JUDGE0_BASE_URL);
+export const aiConfigured = Boolean(env.AI_PROVIDER === 'anthropic' && env.AI_API_KEY);

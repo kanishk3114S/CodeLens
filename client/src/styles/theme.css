@@ -1,0 +1,102 @@
+/*
+  CodeLens themes: one set of tokens for the landing page, the auth pages, the workspace and the
+  report. Light is "Porcelain + Cobalt", dark is "Midnight + Arctic Cyan". <html data-theme> is set
+  before first paint by the inline script in index.html and app.html (src/theme/theme.ts owns the
+  logic); without it the light tokens apply.
+
+  The brand tokens (--background, --surface, --accent, ...) are the source of truth. The design
+  kit's palette (--p-*, --ground-*) and the product pictures' tokens are mapped onto them, so the
+  kit's grid, nav, buttons and cards follow the theme without a second design system.
+  Load this file after assets/system.css.
+*/
+:root {
+  color-scheme: light;
+  --background: #f7f9fc;
+  --surface: #ffffff;
+  --surface-secondary: #eef2f8;
+  --text-primary: #172238;
+  --text-secondary: #64748b;
+  --accent: #3557d5;
+  --accent-hover: #2745b9;
+  --accent-soft: #e8eeff;
+  --accent-contrast: #ffffff;
+  --border: #dce3ee;
+  --success: #16856b;
+  --warning: #b7791f;
+  --danger: #c8445c;
+  --editor-background: #111827;
+  --success-soft: color-mix(in oklab, var(--success) 12%, var(--surface));
+  --warning-soft: color-mix(in oklab, var(--warning) 14%, var(--surface));
+  --danger-soft: color-mix(in oklab, var(--danger) 12%, var(--surface));
+  --focus-ring: 0 0 0 3px color-mix(in oklab, var(--accent) 35%, transparent);
+
+  /* the kit's palette, from the brand tokens */
+  --p-bg: #f7f9fc; --p-surface: #eef2f8; --p-ink: #172238; --p-muted: #64748b;
+  --p-accent: #3557d5; --p-accent-ink: #ffffff; --p-action: #3557d5; --p-action-ink: #ffffff;
+  --p-inv-bg: #172238; --p-inv-surface: #1f2c45; --p-inv-ink: #edf3fc; --p-inv-muted: #a0aec3;
+  --p-inv-accent: #edf3fc; --p-inv-accent-ink: #172238; --p-inv-action: #edf3fc; --p-inv-action-ink: #172238;
+  /* the lit ground behind the product pictures (cards.css .panel) */
+  --ground-bg: #e2e8f2; --ground-surface: #eef2f8; --ground-ink: #172238; --ground-muted: #64748b; --ground-accent: #3557d5;
+  /* the product pictures' own surface (globals.css .ui) */
+  --picture-bg: #ffffff;
+  --picture-surface: #eef2f8;
+
+  --font-display: "Familjen Grotesk", system-ui, sans-serif;
+  --font-text: "Familjen Grotesk", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --display-weight: 400; --display-tracking: -0.03em; --display-tracking-xl: -0.04em;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #0b1220;
+  --surface: #111b2d;
+  --surface-secondary: #17243a;
+  --text-primary: #edf3fc;
+  --text-secondary: #a0aec3;
+  --accent: #69d8cb;
+  --accent-hover: #8ce6dc;
+  --accent-soft: #123a3b;
+  --accent-contrast: #0b1220;
+  --border: #263750;
+  --success: #58c9a5;
+  --warning: #e7b86a;
+  --danger: #f17c91;
+  --editor-background: #080e18;
+
+  --p-bg: #0b1220; --p-surface: #111b2d; --p-ink: #edf3fc; --p-muted: #a0aec3;
+  --p-accent: #69d8cb; --p-accent-ink: #0b1220; --p-action: #69d8cb; --p-action-ink: #0b1220;
+  --p-inv-bg: #080e18; --p-inv-surface: #111b2d; --p-inv-ink: #edf3fc; --p-inv-muted: #a0aec3;
+  --p-inv-accent: #69d8cb; --p-inv-accent-ink: #0b1220; --p-inv-action: #69d8cb; --p-inv-action-ink: #0b1220;
+  --ground-bg: #17243a; --ground-surface: #1d2d47; --ground-ink: #edf3fc; --ground-muted: #a0aec3; --ground-accent: #69d8cb;
+  --picture-bg: #111b2d;
+  --picture-surface: #17243a;
+}
+
+/* the dark page's footer: the editor tone, a hairline on top (the kit's own rule mixes toward black) */
+html[data-theme="dark"] .footer--dark { --bg: var(--editor-background); }
+
+/* a theme change eases colours for a moment; nothing moves, and reduced motion switches at once */
+@media (prefers-reduced-motion: no-preference) {
+  html.theme-switching,
+  html.theme-switching *,
+  html.theme-switching *::before,
+  html.theme-switching *::after {
+    transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease, fill 200ms ease, box-shadow 200ms ease !important;
+  }
+}
+
+/* the theme button: the secondary button's outline on a 44px square, in the landing bar and the app header */
+.theme-toggle {
+  display: inline-grid; place-items: center; width: 44px; height: 44px; flex: none; padding: 0;
+  border: 1px solid var(--line-strong, var(--border)); border-radius: var(--r-btn, 6px);
+  background: transparent; color: var(--ink, var(--text-primary)); cursor: pointer;
+  transition: background-color var(--dur, 180ms) var(--ease, ease), border-color var(--dur, 180ms) var(--ease, ease);
+}
+.theme-toggle:hover { background: color-mix(in oklab, currentColor 7%, transparent); }
+.theme-toggle:focus-visible { outline: 2px solid var(--action, var(--accent)); outline-offset: 2px; }
+.theme-toggle svg { width: 18px; height: 18px; }
+/* the icon shows the theme a press switches to: a moon on light, a sun on dark */
+.theme-toggle .theme-toggle__sun { display: none; }
+html[data-theme="dark"] .theme-toggle .theme-toggle__sun { display: block; }
+html[data-theme="dark"] .theme-toggle .theme-toggle__moon { display: none; }

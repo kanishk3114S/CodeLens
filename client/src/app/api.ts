@@ -1,0 +1,156 @@
+/**
+ * The one way the app talks to the API.
+ *
+ * The access token lives only in this module's memory: never in localStorage or a readable cookie.
+ * The refresh token is an HttpOnly cookie the browser sends to /api/v1/auth only. On a 401 the call
+ * refreshes once and retries; concurrent refreshes share one request, because the server rotates the
+ * refresh token and treats a second use of the old one as theft (it revokes the whole family).
+ */
+import type {
+  AiReview,
+  AuthResponse,
+  Capabilities,
+  ComplexityResult,
+  ExecutionResult,
+  SessionDetail,
+  SessionSummary,
+  Submission,
+  User,
+} from './types';
+
+const BASE = '/api/v1';
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details?: Record<string, string>;
+  constructor(status: number, code: string, message: string, details?: Record<string, string>) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+let accessToken: string | null = null;
+let refreshing: Promise<AuthResponse | null> | null = null;
+const listeners = new Set<(user: User | null) => void>();
+
+/** AuthContext listens here, so a refresh that fails anywhere signs the app out. */
+export function onSessionChange(listener: (user: User | null) => void) {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+function setSession(auth: AuthResponse | null) {
+  accessToken = auth?.accessToken ?? null;
+  listeners.forEach((listener) => listener(auth?.user ?? null));
+}
+
+async function parse(res: Response): Promise<unknown> {
+  if (res.status === 204) return null;
+  const text = await res.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function toError(res: Response, body: unknown): ApiError {
+  const err = (body as { error?: { code?: string; message?: string; details?: Record<string, string> } } | null)?.error;
+  if (err?.code && err.message) return new ApiError(res.status, err.code, err.message, err.details);
+  // a 5xx without the API's error shape came from a proxy or gateway: the API itself is not answering
+  if (res.status >= 500) {
+    return new ApiError(res.status, 'api_unreachable', 'The CodeLens server is not reachable. Check that the API is running.');
+  }
+  return new ApiError(res.status, 'unexpected_response', `The server answered with an unexpected response (${res.status}).`);
+}
+
+async function send(path: string, init: RequestInit, auth: boolean): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (init.body !== undefined) headers.set('Content-Type', 'application/json');
+  if (auth && accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
+  try {
+    return await fetch(`${BASE}${path}`, { ...init, headers, credentials: 'same-origin' });
+  } catch (cause) {
+    if (cause instanceof DOMException && cause.name === 'AbortError') throw cause;
+    throw new ApiError(0, 'network_error', 'Could not reach the server. Check your connection and try again.');
+  }
+}
+
+/** Exchanges the refresh cookie for a new access token. Resolves to null when there is no valid session. */
+export function refreshSession(): Promise<AuthResponse | null> {
+  if (!refreshing) {
+    refreshing = (async () => {
+      const res = await send('/auth/refresh', { method: 'POST' }, false);
+      const body = await parse(res);
+      if (res.ok) {
+        const auth = body as AuthResponse;
+        setSession(auth);
+        return auth;
+      }
+      if (res.status === 401 || res.status === 403) {
+        setSession(null);
+        return null;
+      }
+      throw toError(res, body);
+    })().finally(() => {
+      refreshing = null;
+    });
+  }
+  return refreshing;
+}
+
+async function request<T>(path: string, init: RequestInit = {}, { auth = true, retry = true } = {}): Promise<T> {
+  if (auth && !accessToken && retry && !(await refreshSession())) {
+    throw new ApiError(401, 'unauthorized', 'Please log in to continue.');
+  }
+  const res = await send(path, init, auth);
+  const body = await parse(res);
+  if (res.status === 401 && auth && retry) {
+    const renewed = await refreshSession();
+    if (renewed) return request<T>(path, init, { auth, retry: false });
+    throw new ApiError(401, 'unauthorized', 'Your session has ended. Please log in again.');
+  }
+  if (!res.ok) throw toError(res, body);
+  return body as T;
+}
+
+const json = (body: unknown, signal?: AbortSignal): RequestInit => ({ method: 'POST', body: JSON.stringify(body), signal });
+
+export const api = {
+  async register(input: { name: string; email: string; password: string }) {
+    const auth = await request<AuthResponse>('/auth/register', json(input), { auth: false });
+    setSession(auth);
+    return auth.user;
+  },
+  async login(input: { email: string; password: string }) {
+    const auth = await request<AuthResponse>('/auth/login', json(input), { auth: false });
+    setSession(auth);
+    return auth.user;
+  },
+  async logout() {
+    try {
+      await request<null>('/auth/logout', { method: 'POST' }, { auth: false });
+    } finally {
+      setSession(null);
+    }
+  },
+  capabilities: (signal?: AbortSignal) => request<Capabilities>('/capabilities', { signal }, { auth: false }),
+  execute: (input: Submission, signal?: AbortSignal) =>
+    request<{ execution: ExecutionResult; sessionId: string | null }>('/executions', json(input, signal)),
+  complexity: (input: Submission, signal?: AbortSignal) =>
+    request<{ complexity: ComplexityResult; sessionId: string | null }>('/analysis/complexity', json(input, signal)),
+  aiReview: (input: Submission, signal?: AbortSignal) =>
+    request<{ aiReview: AiReview; sessionId: string | null }>('/analysis/ai', json(input, signal)),
+  sessions: (params: { cursor?: string | null; language?: string }, signal?: AbortSignal) => {
+    const q = new URLSearchParams({ limit: '20' });
+    if (params.cursor) q.set('cursor', params.cursor);
+    if (params.language) q.set('language', params.language);
+    return request<{ sessions: SessionSummary[]; nextCursor: string | null }>(`/sessions?${q}`, { signal });
+  },
+  session: (id: string, signal?: AbortSignal) =>
+    request<{ session: SessionDetail }>(`/sessions/${encodeURIComponent(id)}`, { signal }),
+  deleteSession: (id: string) => request<null>(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+};

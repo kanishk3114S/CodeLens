@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en" data-type="software" data-radius="sharp" data-buttons="solid">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>/* theme before first paint (src/theme/theme.ts) */(function(){var t;try{t=localStorage.getItem('codelens-theme')}catch(e){}if(t!=='light'&&t!=='dark')t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';var d=document.documentElement;d.setAttribute('data-theme',t);d.setAttribute('data-tone',t);d.style.colorScheme=t})()</script>
+<title>CodeLens</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f7f9fc">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400..700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/system.css">
+<link rel="stylesheet" href="/src/styles/theme.css">
+<link rel="stylesheet" href="/src/styles/app.css">
+</head>
+<body>
+<noscript><p style="padding:24px">CodeLens needs JavaScript to run the workspace. The <a href="/">home page</a> works without it.</p></noscript>
+<div id="app"></div>
+<script type="module" src="/src/app/main.tsx"></script>
+</body>
+</html>

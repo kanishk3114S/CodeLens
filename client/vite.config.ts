@@ -1,30 +1,61 @@
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, type Connect, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
-// The landing page is static: React renders it to HTML at build time (scripts/prerender.mjs) and the
-// design kit's own scripts (nav sheet, tabs, motion, moments) drive it in the browser. The client
-// entry only renders the page during development, so the build drops it and ships no React runtime.
-function staticPage(): Plugin {
+// Two pages. index.html is the landing page: React renders it to HTML at build time
+// (scripts/prerender.mjs) and the design kit's scripts drive it, so the build drops its React entry
+// and ships no React runtime. app.html is the React app (sign in, workspace, history).
+function staticLanding(): Plugin {
   return {
-    name: 'codelens-static-page',
+    name: 'codelens-static-landing',
     apply: 'build',
     transformIndexHtml: {
       order: 'pre',
-      handler: (html) => html.replace(/\s*<script type="module" src="\/src\/main\.tsx"><\/script>/, ''),
+      handler: (html, ctx) =>
+        ctx.path === '/index.html' ? html.replace(/\s*<script type="module" src="\/src\/main\.tsx"><\/script>/, '') : html,
     },
   };
 }
 
+// The app's routes are served app.html by the dev and preview servers (a production host needs
+// the same rewrite: see README). Everything else, the landing page included, is served as usual.
+const APP_ROUTES = ['/login', '/register', '/workspace', '/history'];
+const isAppRoute = (url = '') => {
+  const path = url.split('?')[0].split('#')[0];
+  return APP_ROUTES.some((route) => path === route || path.startsWith(`${route}/`));
+};
+const rewriteAppRoutes: Connect.NextHandleFunction = (req, _res, next) => {
+  if ((req.method === 'GET' || req.method === 'HEAD') && isAppRoute(req.url)) {
+    const query = req.url?.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+    req.url = `/app.html${query}`;
+  }
+  next();
+};
+function appRoutes(): Plugin {
+  return {
+    name: 'codelens-app-routes',
+    configureServer: (server) => void server.middlewares.use(rewriteAppRoutes),
+    configurePreviewServer: (server) => void server.middlewares.use(rewriteAppRoutes),
+  };
+}
+
+// The API runs separately (server/, port 4000 by default); the browser only ever talks to this origin.
+const apiProxy = { '/api': { target: process.env.CODELENS_API_ORIGIN ?? 'http://localhost:4000', changeOrigin: false } };
+
 export default defineConfig(({ isSsrBuild }) => ({
-  plugins: [react(), tailwindcss(), staticPage()],
+  plugins: [react(), tailwindcss(), staticLanding(), appRoutes()],
+  server: { proxy: apiProxy },
+  preview: { proxy: apiProxy },
+  worker: { format: 'es' },
   build: {
     // the kit is served from /assets (public/assets, copied unedited by scripts/sync-kit.mjs),
     // so Vite's hashed output goes to /static
     assetsDir: 'static',
-    // the only module scripts are the kit's own: no preload polyfill to ship
     modulePreload: { polyfill: false },
-    // the server bundle only renders HTML at build time: it needs no copy of public/
+    // Monaco's core (~2.8 MB, ~730 kB gzipped) is one chunk, loaded only with the workspace route
+    chunkSizeWarningLimit: 3000,
+    // the server bundle only renders the landing page's HTML at build time
     copyPublicDir: !isSsrBuild,
+    rollupOptions: isSsrBuild ? undefined : { input: { main: 'index.html', app: 'app.html' } },
   },
 }));

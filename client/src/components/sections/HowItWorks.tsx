@@ -101,7 +101,7 @@ export default function HowItWorks() {
       <div className="wrap">
         <div className="section-head">
           <h2 id="how-h">From code to report in 4 steps.</h2>
-          <p>The workspace opens with the first release. Until then, this is how a session will go.</p>
+          <p>Sign in, open the workspace, and a session goes like this.</p>
         </div>
         <div className="grid cl-steps">
           {steps.map((step, i) => (
