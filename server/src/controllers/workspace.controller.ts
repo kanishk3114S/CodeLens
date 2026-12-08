@@ -7,6 +7,10 @@ import { aiEnabled, reviewCode } from '../services/ai/index.js';
 import { recordResult } from '../services/history.service.js';
 import { getAnalysis, startAnalysis } from '../services/analysis/pipeline.js';
 import { RUBRIC_VERSION } from '../services/scoring/rubric.js';
+import { MAX_RUN_CASES } from '../services/testlab/runner.js';
+import { MAX_CASE_INPUT_BYTES } from '../services/testlab/contract.js';
+import { MAX_REPETITIONS as MAX_BENCH_REPS, MAX_SIZES } from '../services/benchmark/benchmark.js';
+import { MAX_REPETITIONS as MAX_COMPARE_REPS } from '../services/optimization/compare.js';
 import { validate } from '../utils/validate.js';
 import { AppError } from '../utils/errors.js';
 
@@ -43,6 +47,16 @@ export async function capabilities(_req: Request, res: Response) {
       status: 'ready',
       rubricVersion: RUBRIC_VERSION,
       note: 'Scores come from a fixed rubric over the analysis evidence. Without the AI review the score is unavailable.',
+    },
+    // Phase 4 lab: each feature is ready only when the service it needs is configured
+    lab: {
+      understanding: aiEnabled() ? 'ready' : 'unconfigured',
+      testGeneration: aiEnabled() ? 'ready' : 'unconfigured',
+      testRuns: executionStatus === 'ready' ? 'ready' : executionStatus,
+      optimization: aiEnabled() ? 'ready' : 'unconfigured',
+      benchmarks: executionStatus === 'ready' ? 'ready' : executionStatus,
+      versions: 'ready',
+      limits: { testCases: MAX_RUN_CASES, caseInputBytes: MAX_CASE_INPUT_BYTES, benchmarkSizes: MAX_SIZES, benchmarkRepetitions: MAX_BENCH_REPS, comparisonRepetitions: MAX_COMPARE_REPS },
     },
   });
 }

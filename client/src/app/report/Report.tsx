@@ -282,7 +282,7 @@ function Progress({ data }: { data: ReportData }) {
 
 type Tone = 'success' | 'warning' | 'danger' | 'muted';
 
-function Chip({ tone, children, title }: { tone: Tone | string; children: ReactNode; title?: string }) {
+export function Chip({ tone, children, title }: { tone: Tone | string; children: ReactNode; title?: string }) {
   return (
     <span className={`chip chip--${tone}`} title={title}>
       {children}
@@ -290,7 +290,7 @@ function Chip({ tone, children, title }: { tone: Tone | string; children: ReactN
   );
 }
 
-function Empty({ title, children }: { title: string; children?: ReactNode }) {
+export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="empty">
       <p className="empty__title">{title}</p>
@@ -299,7 +299,7 @@ function Empty({ title, children }: { title: string; children?: ReactNode }) {
   );
 }
 
-function Skeleton({ label }: { label: string }) {
+export function Skeleton({ label }: { label: string }) {
   return (
     <div className="skeleton-panel" role="status" aria-live="polite">
       <span className="sr-only">{label}</span>
@@ -313,7 +313,7 @@ function Skeleton({ label }: { label: string }) {
   );
 }
 
-function Failure({ error, title }: { error: SlotError; title: string }) {
+export function Failure({ error, title }: { error: SlotError; title: string }) {
   return (
     <div className="notice notice--danger" role="alert">
       <p className="notice__title">{title}</p>

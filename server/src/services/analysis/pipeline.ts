@@ -46,6 +46,8 @@ interface Job {
   /** The client's Idempotency-Key, when it sent one. */
   idempotencyKey: string | null;
   fingerprint: string;
+  /** sha256 of language, code and stdin only: lets a saved version prove it holds this job's exact code. */
+  contentHash: string;
   status: AnalysisStatus;
   language: LanguageId;
   input: AnalysisInput | null;
@@ -128,6 +130,7 @@ export function startAnalysis(
     requestId,
     idempotencyKey,
     fingerprint: fp,
+    contentHash: contentHash(input.language, input.code, input.stdin),
     status: 'queued',
     language: input.language,
     input,
@@ -142,6 +145,28 @@ export function startAnalysis(
   log.info('analysis started', { requestId, analysisId: job.id, userId, language: input.language });
   void run(job);
   return { job: toPublic(job), reused: false };
+}
+
+/** The identity of a submission's content, independent of who sent it or whether it was saved. */
+export function contentHash(language: string, code: string, stdin: string): string {
+  return createHash('sha256').update(JSON.stringify([language, code, stdin])).digest('hex');
+}
+
+/**
+ * A finished job's results, for the caller only, when it was run on exactly this content. Used to attach
+ * an analysis to a saved version without trusting results sent by the client.
+ */
+export function finishedResultsFor(userId: string, id: string, language: string, code: string, stdin: string) {
+  const j = jobs.get(id);
+  if (!j || j.userId !== userId || isActive(j)) return null;
+  if (j.contentHash !== contentHash(language, code, stdin)) return null;
+  return {
+    status: j.status,
+    execution: j.stages.execution.data,
+    staticAnalysis: j.stages.complexity.data,
+    aiReview: j.stages.ai.data,
+    score: j.score,
+  };
 }
 
 /** The caller's own job; another user's id answers exactly like an unknown one. */

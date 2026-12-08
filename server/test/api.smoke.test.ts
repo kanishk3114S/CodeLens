@@ -121,7 +121,7 @@ test('login validates input before touching the database', async () => {
 });
 
 test('an oversized body is refused', async () => {
-  const r = await post('/auth/login', { email: 'a@b.co', password: 'x'.repeat(300 * 1024) });
+  const r = await post('/auth/login', { email: 'a@b.co', password: 'x'.repeat(400 * 1024) });
   assert.equal(r.status, 413);
 });
 
@@ -147,4 +147,47 @@ test('every response carries a request id; a safe caller id is echoed, an unsafe
   const c = await call('/health', { headers: { 'X-Request-Id': 'bad id; injected=1' } });
   assert.notEqual(c.headers.get('x-request-id'), 'bad id; injected=1');
   assert.match(c.headers.get('x-request-id') ?? '', /^[0-9a-f-]{36}$/);
+});
+
+const LAB_ROUTES: Array<[string, string]> = [
+  ['POST', '/intelligence/understand'],
+  ['POST', '/test-lab/generate'],
+  ['POST', '/test-lab/run'],
+  ['POST', '/optimization/propose'],
+  ['POST', '/optimization/compare'],
+  ['POST', '/benchmarks'],
+  ['GET', '/versions'],
+  ['POST', '/versions'],
+  ['POST', '/versions/compare'],
+  ['GET', '/versions/0123456789abcdef01234567'],
+  ['PATCH', '/versions/0123456789abcdef01234567'],
+  ['DELETE', '/versions/0123456789abcdef01234567'],
+];
+
+for (const [method, path] of LAB_ROUTES) {
+  test(`Phase 4: ${method} ${path} requires a bearer token`, async () => {
+    const r = await call(path, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'GET' || method === 'DELETE' ? undefined : JSON.stringify({ language: 'python', code: 'print(1)' }) });
+    assert.equal(r.status, 401);
+    assert.equal(r.body.error.code, 'unauthorized');
+  });
+}
+
+test('Phase 4: a forged token is refused on the lab endpoints', async () => {
+  const r = await post('/test-lab/run', { language: 'python', code: 'print(1)', cases: [] }, { Authorization: 'Bearer not-a-real-token' });
+  assert.equal(r.status, 401);
+});
+
+test('Phase 4: an oversized lab request is refused before anything runs', async () => {
+  const r = await post('/test-lab/run', { language: 'python', code: 'x'.repeat(400 * 1024), cases: [] });
+  assert.equal(r.status, 413);
+  assert.equal(r.body.error.code, 'payload_too_large');
+});
+
+test('Phase 4: capabilities report the lab honestly when AI and execution are unconfigured', async () => {
+  const r = await call('/capabilities');
+  assert.equal(r.body.lab.understanding, 'unconfigured');
+  assert.equal(r.body.lab.testRuns, 'unconfigured');
+  assert.equal(r.body.lab.benchmarks, 'unconfigured');
+  assert.equal(r.body.lab.versions, 'ready');
+  assert.equal(r.body.lab.limits.testCases, 12);
 });

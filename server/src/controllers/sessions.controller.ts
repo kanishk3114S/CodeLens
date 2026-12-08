@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import mongoose from 'mongoose';
 import { authUserId } from '../middleware/auth.js';
 import { AnalysisHistory } from '../models/AnalysisHistory.js';
 import { LANGUAGE_IDS } from '../services/execution/index.js';
@@ -24,7 +25,8 @@ export async function list(req: Request, res: Response) {
     assertObjectId(q.cursor);
     const anchor = await AnalysisHistory.findOne({ _id: q.cursor, userId }).select('createdAt').lean();
     if (anchor) {
-      filter.$or = [{ createdAt: { $lt: anchor.createdAt } }, { createdAt: anchor.createdAt, _id: { $lt: anchor._id } }];
+      // trusted: the operators are built here from the stored anchor, not taken from the request (sanitizeFilter is on)
+      filter.$or = [{ createdAt: mongoose.trusted({ $lt: anchor.createdAt }) }, { createdAt: anchor.createdAt, _id: mongoose.trusted({ $lt: anchor._id }) }];
     }
   }
   const docs = await AnalysisHistory.find(filter)

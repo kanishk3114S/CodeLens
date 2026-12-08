@@ -45,14 +45,35 @@ export default function CodeEditor({ language, value, onChange, onRun, label, on
       loading={<div className="editor-loading">Loading the editor…</div>}
       onMount={(editor) => {
         editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => runRef.current?.());
+        const marks = editor.createDecorationsCollection();
+        const clamp = (line: number) => Math.min(Math.max(1, line), editor.getModel()?.getLineCount() ?? 1);
         readyRef.current?.({
           revealLine: (line) => {
             const model = editor.getModel();
             if (!model) return;
-            const n = Math.min(Math.max(1, line), model.getLineCount());
+            const n = clamp(line);
             editor.revealLineInCenter(n);
             editor.setSelection(new monaco.Selection(n, 1, n, model.getLineMaxColumn(n)));
             editor.focus();
+          },
+          highlight: (start, end) => {
+            const a = clamp(Math.min(start, end));
+            const b = clamp(Math.max(start, end));
+            marks.set([
+              {
+                range: new monaco.Range(a, 1, b, 1),
+                options: { isWholeLine: true, className: 'editor-mark', linesDecorationsClassName: 'editor-mark-gutter' },
+              },
+            ]);
+            editor.revealLinesInCenterIfOutsideViewport(a, b);
+          },
+          clearHighlight: () => marks.clear(),
+          selectedLines: () => {
+            const sel = editor.getSelection();
+            if (!sel) return null;
+            // a selection ending at column 1 of a line does not include that line
+            const end = sel.endColumn === 1 && sel.endLineNumber > sel.startLineNumber ? sel.endLineNumber - 1 : sel.endLineNumber;
+            return { start: sel.startLineNumber, end };
           },
         });
       }}

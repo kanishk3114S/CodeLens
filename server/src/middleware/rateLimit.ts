@@ -66,3 +66,21 @@ export const pollLimiter = rateLimit({
   keyGenerator: perUser,
   message: limited('Checking analysis status too often. Please wait a moment.'),
 });
+
+/** Test-case runs and alternative comparisons: each request can mean many executions. */
+export const labRunLimiter = rateLimit({
+  ...base,
+  windowMs: 60 * 1000,
+  limit: 6,
+  keyGenerator: perUser,
+  message: limited('Too many test runs or comparisons. Please wait a minute.'),
+});
+
+/** Benchmarks run up to 15 executions each, so they are limited per hour. */
+export const benchmarkLimiter = rateLimit({
+  ...base,
+  windowMs: 60 * 60 * 1000,
+  limit: 6,
+  keyGenerator: perUser,
+  message: limited('You have reached the benchmark limit for this hour.'),
+});

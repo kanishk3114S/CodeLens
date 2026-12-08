@@ -3,9 +3,14 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api, ApiError } from '../api';
 import CodeEditor from '../components/CodeEditor';
 import type { EditorHandle } from '../components/monaco';
+import EdgeLabPanel from '../lab/EdgeLabPanel';
+import GrowthPanel from '../lab/GrowthPanel';
+import PlaygroundPanel from '../lab/PlaygroundPanel';
+import UnderstandPanel from '../lab/UnderstandPanel';
+import VersionsPanel from '../lab/VersionsPanel';
 import Report, { type TabId } from '../report/Report';
 import { IDLE_REPORT, type ReportData, type Slot, type SlotError } from '../report/model';
-import type { AnalysisJob, Capabilities, ExecutionResult, LanguageId, SessionDetail, Stage, Submission } from '../types';
+import type { AnalysisJob, Capabilities, ExecutionResult, InputContract, LanguageId, LineRange, SessionDetail, Stage, Submission, VersionDetail } from '../types';
 import { STARTERS } from './starters';
 
 const CODE_LIMIT = 64 * 1024;
@@ -69,6 +74,28 @@ function sessionToReport(s: SessionDetail): ReportData {
   };
 }
 
+/** A saved version's stored results as a report (what was saved, nothing recomputed). */
+function versionToReport(v: VersionDetail): ReportData {
+  return {
+    execution: v.execution ? { state: 'done', data: v.execution } : { state: 'idle' },
+    complexity: v.staticAnalysis ? { state: 'done', data: v.staticAnalysis } : { state: 'idle' },
+    ai: v.aiReview ? { state: 'done', data: v.aiReview } : { state: 'idle' },
+    score: v.score ? { state: 'done', data: v.score } : { state: 'idle' },
+    analysis: null,
+  };
+}
+
+type Mode = 'report' | 'understand' | 'edge' | 'improve' | 'growth' | 'versions';
+const MODES: Array<{ id: Mode; label: string }> = [
+  { id: 'report', label: 'Report' },
+  { id: 'understand', label: 'Understand' },
+  { id: 'edge', label: 'Edge cases' },
+  { id: 'improve', label: 'Improve' },
+  { id: 'growth', label: 'Growth' },
+  { id: 'versions', label: 'Versions' },
+];
+const DEFAULT_LIMITS = { testCases: 12, caseInputBytes: 4096, benchmarkSizes: 5, benchmarkRepetitions: 3, comparisonRepetitions: 3 };
+
 export default function WorkspacePage() {
   const [params, setParams] = useSearchParams();
   const openId = params.get('session');
@@ -102,6 +129,15 @@ export default function WorkspacePage() {
   const busyRef = useRef(false);
   const pollRef = useRef<AbortController | null>(null);
   const editorRef = useRef<EditorHandle | null>(null);
+  // Phase 4 lab
+  const [mode, setMode] = useState<Mode>('report');
+  // modes visited at least once stay mounted (hidden), so their results survive switching
+  const [visited, setVisited] = useState<Set<Mode>>(() => new Set<Mode>(['report']));
+  const [contract, setContract] = useState<InputContract | null>(null);
+  // the last finished analysis, and the code version it belongs to (a version may link its results)
+  const [lastJob, setLastJob] = useState<{ id: string; version: number } | null>(null);
+  const [undo, setUndo] = useState<{ language: LanguageId; code: string; stdin: string; what: string } | null>(null);
+  const [versionsToken, setVersionsToken] = useState(0);
 
   const code = drafts[language];
   const loadingSession = openId !== null && settledId !== openId;
@@ -141,6 +177,7 @@ export default function WorkspacePage() {
 
   /* ---------------------------------------------------------------- edits */
   const bump = useCallback(() => {
+    editorRef.current?.clearHighlight();
     versionRef.current += 1;
     setVersion(versionRef.current);
     sessionRef.current = { version: versionRef.current, id: null, pending: null };
@@ -289,6 +326,7 @@ export default function WorkspacePage() {
       if (job.status !== 'queued' && job.status !== 'running') {
         // land on the score when there is one; otherwise stay with the complexity estimate
         if (job.score?.overall != null) setTab('score');
+        if (job.status === 'completed' || job.status === 'partial') setLastJob({ id: job.id, version: v });
         if (save) settle(job.history.status === 'saved' ? job.history.sessionId : null);
         if (save && job.history.status === 'saved') remember(v, job.history.sessionId);
       }
@@ -336,6 +374,72 @@ export default function WorkspacePage() {
   }, []);
   // line references belong to the code the report was made from; once it changes they may point elsewhere
   const onLine = stale || reportLanguage !== language ? undefined : (line: number) => editorRef.current?.revealLine(line);
+
+  /* ---------------------------------------------------------------- lab */
+  const reportFresh = version === reportVersion && reportLanguage === language;
+  const lab = capabilities?.lab;
+  const limits = lab?.limits ?? DEFAULT_LIMITS;
+  const choose = (next: Mode) => {
+    setMode(next);
+    setVisited((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
+  };
+  const onMark = useCallback((range: LineRange) => editorRef.current?.highlight(range.start, range.end), []);
+  const selection = useCallback(() => editorRef.current?.selectedLines() ?? null, []);
+
+  /** Puts code in the editor on the user's explicit request, remembering what was there so it can be undone. */
+  const replaceCode = (next: { language: LanguageId; code: string; stdin?: string }, what: string) => {
+    setUndo({ language, code, stdin, what });
+    setLanguage(next.language);
+    setDrafts((d) => ({ ...d, [next.language]: next.code }));
+    if (next.stdin !== undefined) setStdin(next.stdin);
+    bump();
+    if (openId) setParams({}, { replace: true });
+  };
+
+  const applyAlternative = (next: string, title: string) => replaceCode({ language, code: next }, `the alternative for “${title}”`);
+
+  const openVersion = (v: VersionDetail) => {
+    const changed = code !== STARTERS[language] || stdin;
+    if (changed && !window.confirm(`Open “${v.label}”? It replaces the code and input in the editor. You can undo this.`)) return;
+    pollRef.current?.abort();
+    replaceCode({ language: v.language, code: v.sourceCode, stdin: v.stdin }, `version “${v.label}”. The report shows its saved results; Run or Analyze to refresh them`);
+    // the version's own saved results become the report, for exactly this code
+    setReport(versionToReport(v));
+    setReportVersion(versionRef.current);
+    setReportLanguage(v.language);
+    setTab(v.score?.overall != null ? 'score' : v.staticAnalysis ? 'complexity' : 'execution');
+    setNotice(null);
+    choose('report');
+  };
+
+  const restore = () => {
+    if (!undo) return;
+    const u = undo;
+    setUndo(null);
+    setLanguage(u.language);
+    setDrafts((d) => ({ ...d, [u.language]: u.code }));
+    setStdin(u.stdin);
+    bump();
+    setNotice('Restored the previous code.');
+  };
+
+  const canLinkAnalysis = Boolean((lastJob && lastJob.version === version) || (savedId && reportFresh));
+  const saveVersion = async (label: string, note: string, linkAnalysis: boolean) => {
+    const linked = linkAnalysis
+      ? lastJob && lastJob.version === version
+        ? { analysisJobId: lastJob.id }
+        : savedId
+          ? { analysisId: savedId }
+          : {}
+      : {};
+    const { version: saved } = await api.createVersion({ label, note, language, code, stdin, origin: 'analysisId' in linked ? 'history' : 'editor', ...linked });
+    return saved.id;
+  };
+  const savePlayground = async (candidate: string, label: string) => {
+    const { version: saved } = await api.createVersion({ label, note: '', language, code: candidate, stdin, origin: 'playground' });
+    setVersionsToken((n) => n + 1);
+    return saved.id;
+  };
 
   return (
     <main className="workspace" id="main">
@@ -438,18 +542,127 @@ export default function WorkspacePage() {
       </div>
 
       <div className="workspace__report">
+        <div className="modes" role="tablist" aria-label="Workspace tools">
+          {MODES.map((m) => (
+            <button
+              key={m.id}
+              id={`mode-${m.id}`}
+              type="button"
+              role="tab"
+              className="modes__tab"
+              aria-selected={mode === m.id}
+              aria-controls={`mode-panel-${m.id}`}
+              tabIndex={mode === m.id ? 0 : -1}
+              onClick={() => choose(m.id)}
+              onKeyDown={(e) => {
+                const i = MODES.findIndex((x) => x.id === m.id);
+                const j = e.key === 'ArrowRight' ? (i + 1) % MODES.length : e.key === 'ArrowLeft' ? (i - 1 + MODES.length) % MODES.length : -1;
+                if (j < 0) return;
+                e.preventDefault();
+                choose(MODES[j].id);
+                document.getElementById(`mode-${MODES[j].id}`)?.focus();
+              }}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
         {notice && (
           <p className="notice" role="status">
             {notice}
           </p>
         )}
-        {stale && <p className="notice notice--warning">The code or input changed since this report. Run or Analyze again to update it.</p>}
-        {save && savedId && !stale && (
-          <p className="saved-line">
-            Saved to <Link to="/history">history</Link>.
-          </p>
+        {undo && (
+          <div className="notice undo-bar" role="status">
+            <p>Replaced the editor with {undo.what}.</p>
+            <div className="undo-bar__actions">
+              <button className="btn btn--secondary btn--sm" type="button" onClick={restore}>
+                Undo
+              </button>
+              <button className="btn btn--ghost btn--sm" type="button" onClick={() => setUndo(null)}>
+                Keep
+              </button>
+            </div>
+          </div>
         )}
-        <Report data={report} capabilities={capabilities} language={reportLanguage} tab={tab} onTabChange={setTab} onLine={onLine} />
+        <div id="mode-panel-report" role="tabpanel" aria-labelledby="mode-report" className="mode-panel mode-panel--report" hidden={mode !== 'report'}>
+          {stale && <p className="notice notice--warning">The code or input changed since this report. Run or Analyze again to update it.</p>}
+          {save && savedId && !stale && (
+            <p className="saved-line">
+              Saved to <Link to="/history">history</Link>.
+            </p>
+          )}
+          <Report data={report} capabilities={capabilities} language={reportLanguage} tab={tab} onTabChange={setTab} onLine={onLine} />
+        </div>
+        {visited.has('understand') && (
+          <div id="mode-panel-understand" role="tabpanel" aria-labelledby="mode-understand" className="mode-panel lab-pane" hidden={mode !== 'understand'}>
+            <UnderstandPanel language={language} code={code} status={lab?.understanding} onMark={onMark} selection={selection} />
+          </div>
+        )}
+        {visited.has('edge') && (
+          <div id="mode-panel-edge" role="tabpanel" aria-labelledby="mode-edge" className="mode-panel lab-pane" hidden={mode !== 'edge'}>
+            <EdgeLabPanel
+              language={language}
+              code={code}
+              stdin={stdin}
+              generation={lab?.testGeneration}
+              runs={lab?.testRuns}
+              maxCases={limits.testCases}
+              maxInputBytes={limits.caseInputBytes}
+              contract={contract}
+              onContract={setContract}
+              languages={(capabilities?.languages ?? []).map((l) => l.id)}
+            />
+          </div>
+        )}
+        {visited.has('improve') && (
+          <div id="mode-panel-improve" role="tabpanel" aria-labelledby="mode-improve" className="mode-panel lab-pane" hidden={mode !== 'improve'}>
+            <PlaygroundPanel
+              language={language}
+              code={code}
+              stdin={stdin}
+              status={lab?.optimization}
+              executionReady={lab?.testRuns === 'ready'}
+              maxRepetitions={limits.comparisonRepetitions}
+              ai={report.ai.state === 'done' ? report.ai.data : null}
+              complexity={report.complexity.state === 'done' ? report.complexity.data : null}
+              reportFresh={reportFresh}
+              onMark={onMark}
+              onApply={applyAlternative}
+              onSaveVersion={savePlayground}
+            />
+          </div>
+        )}
+        {visited.has('growth') && (
+          <div id="mode-panel-growth" role="tabpanel" aria-labelledby="mode-growth" className="mode-panel lab-pane" hidden={mode !== 'growth'}>
+            <GrowthPanel
+              active={mode === 'growth'}
+              language={language}
+              code={code}
+              complexity={report.complexity.state === 'done' ? report.complexity.data : null}
+              reportFresh={reportFresh}
+              status={lab?.benchmarks}
+              maxSizes={limits.benchmarkSizes}
+              maxRepetitions={limits.benchmarkRepetitions}
+              contract={contract}
+              onContract={setContract}
+            />
+          </div>
+        )}
+        {visited.has('versions') && (
+          <div id="mode-panel-versions" role="tabpanel" aria-labelledby="mode-versions" className="mode-panel lab-pane" hidden={mode !== 'versions'}>
+            <VersionsPanel
+              active={mode === 'versions'}
+              language={language}
+              code={code}
+              aiStatus={lab?.understanding}
+              canLinkAnalysis={canLinkAnalysis}
+              onSave={saveVersion}
+              onOpen={openVersion}
+              refreshToken={versionsToken}
+            />
+          </div>
+        )}
       </div>
     </main>
   );

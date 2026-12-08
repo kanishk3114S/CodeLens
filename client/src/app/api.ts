@@ -8,6 +8,23 @@
  */
 import type {
   AiReview,
+  AlternativeComparison,
+  Aspect,
+  Benchmark,
+  ComparisonMode,
+  Depth,
+  Finding,
+  FocusedExplanation,
+  GeneratedSuite,
+  InputContract,
+  LanguageId,
+  Profile,
+  Proposal,
+  TestRun,
+  VersionCompareResponse,
+  VersionDetail,
+  VersionSummary,
+  Walkthrough,
   AnalysisJob,
   AuthResponse,
   Capabilities,
@@ -163,4 +180,55 @@ export const api = {
   session: (id: string, signal?: AbortSignal) =>
     request<{ session: SessionDetail }>(`/sessions/${encodeURIComponent(id)}`, { signal }),
   deleteSession: (id: string) => request<null>(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  /* ---------------------------------------------------------------- Phase 4 lab */
+  understand: (input: { language: LanguageId; code: string; depth: Depth }, signal?: AbortSignal) =>
+    request<{ explanation: Walkthrough; cached: boolean }>('/intelligence/understand', json(input, signal)),
+  explainSelection: (input: { language: LanguageId; code: string; focus: { lineStart: number; lineEnd: number; aspect: Aspect } }, signal?: AbortSignal) =>
+    request<{ focus: FocusedExplanation; cached: boolean }>('/intelligence/understand', json(input, signal)),
+  generateTests: (
+    input: { language: LanguageId; code: string; problem: { statement?: string; inputFormat?: string; constraints?: string }; contract: InputContract | null; count: number; sampleStdin: string },
+    signal?: AbortSignal,
+  ) => request<{ suite: GeneratedSuite; cached: boolean }>('/test-lab/generate', json(input, signal)),
+  runTests: (
+    input: {
+      language: LanguageId;
+      code: string;
+      cases: Array<{ id: string; input: string; expectedOutput: string | null }>;
+      reference: { language: LanguageId; code: string } | null;
+      comparison: ComparisonMode;
+      contract: InputContract | null;
+    },
+    signal?: AbortSignal,
+  ) => request<{ run: TestRun }>('/test-lab/run', json(input, signal)),
+  propose: (input: { language: LanguageId; code: string; finding: Finding }, signal?: AbortSignal) =>
+    request<{ proposal: Proposal; cached: boolean }>('/optimization/propose', json(input, signal)),
+  compareAlternative: (input: { language: LanguageId; original: string; candidate: string; stdin: string; repetitions: number }, signal?: AbortSignal) =>
+    request<{ comparison: AlternativeComparison }>('/optimization/compare', json(input, signal)),
+  benchmark: (
+    input: { language: LanguageId; code: string; contract: InputContract; profile: Profile; sizes: number[]; repetitions: number; seed?: number; versionId?: string },
+    signal?: AbortSignal,
+  ) => request<{ benchmark: Benchmark; savedId: string | null }>('/benchmarks', json(input, signal)),
+  versions: (params: { cursor?: string | null; language?: LanguageId }, signal?: AbortSignal) => {
+    const q = new URLSearchParams({ limit: '20' });
+    if (params.cursor) q.set('cursor', params.cursor);
+    if (params.language) q.set('language', params.language);
+    return request<{ versions: VersionSummary[]; nextCursor: string | null }>(`/versions?${q}`, { signal });
+  },
+  version: (id: string, signal?: AbortSignal) => request<{ version: VersionDetail }>(`/versions/${encodeURIComponent(id)}`, { signal }),
+  createVersion: (input: {
+    label: string;
+    note: string;
+    language: LanguageId;
+    code: string;
+    stdin: string;
+    origin: 'editor' | 'playground' | 'history';
+    analysisId?: string;
+    analysisJobId?: string;
+  }) => request<{ version: VersionSummary }>('/versions', json(input)),
+  updateVersion: (id: string, patch: { label?: string; note?: string }) =>
+    request<{ version: VersionSummary }>(`/versions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteVersion: (id: string) => request<null>(`/versions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  compareVersions: (input: { baseId: string; targetId: string; summarize: boolean }, signal?: AbortSignal) =>
+    request<VersionCompareResponse>('/versions/compare', json(input, signal)),
 };

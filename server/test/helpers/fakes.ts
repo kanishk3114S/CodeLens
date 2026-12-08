@@ -56,3 +56,34 @@ export function executionResult(over: Partial<ExecutionResult> = {}): ExecutionR
     ...over,
   };
 }
+
+export interface FakeRun { language: string; code: string; stdin: string }
+
+/**
+ * A stand-in execution provider: answer(run) decides each result. Tracks every run and the most runs
+ * in flight at once, so tests can check concurrency limits. Test fixture only.
+ */
+export function fakeProvider(answer: (run: FakeRun, index: number) => Partial<ExecutionResult> | Error, opts: { delayMs?: number } = {}) {
+  const runs: FakeRun[] = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const provider = {
+    name: 'fake',
+    languages: async () => [],
+    run: async (input: FakeRun) => {
+      const index = runs.length;
+      runs.push(input);
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      try {
+        await new Promise((r) => setTimeout(r, opts.delayMs ?? 2));
+        const a = answer(input, index);
+        if (a instanceof Error) throw a;
+        return executionResult(a);
+      } finally {
+        inFlight--;
+      }
+    },
+  };
+  return { provider, runs, maxInFlight: () => maxInFlight };
+}

@@ -81,9 +81,15 @@ export function colorize(code: string, language: LanguageId): Promise<string> {
   return monaco.editor.colorize(code, MONACO_LANGUAGE[language], { tabSize: 4 });
 }
 
-/** What the workspace may do with the editor: show a line (used by the report's line references). */
+/** What the workspace may do with the editor. It never edits the code: changes go through the workspace's state. */
 export interface EditorHandle {
+  /** Shows a line and selects it (the report's line references). */
   revealLine: (line: number) => void;
+  /** Marks a range of lines without moving the cursor or selection (the lab's line references). */
+  highlight: (start: number, end: number) => void;
+  clearHighlight: () => void;
+  /** The selected lines, or the cursor's line when nothing is selected. */
+  selectedLines: () => { start: number; end: number } | null;
 }
 
 
