@@ -162,6 +162,18 @@ export default function HistoryPage() {
                   <dt>AI review</dt>
                   <dd>{s.hasAiReview ? 'Yes' : 'No'}</dd>
                 </div>
+                <div>
+                  <dt>Score</dt>
+                  <dd className="mono" title={s.score?.status === 'provisional' ? 'Provisional: some evidence, such as a real run, was missing' : undefined}>
+                    {s.score?.overall != null ? `${s.score.overall.toFixed(1)}/10${s.score.status === 'provisional' ? '*' : ''}` : '—'}
+                  </dd>
+                </div>
+                {s.analysisStatus && s.analysisStatus !== 'completed' && (
+                  <div>
+                    <dt>Analysis</dt>
+                    <dd>{s.analysisStatus === 'partial' ? 'Partial' : 'Failed'}</dd>
+                  </div>
+                )}
               </dl>
               <div className="history__actions">
                 <Link className="btn btn--secondary btn--sm" to={`/workspace?session=${encodeURIComponent(s.id)}`}>

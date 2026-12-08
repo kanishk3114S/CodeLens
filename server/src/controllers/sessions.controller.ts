@@ -5,6 +5,7 @@ import { AnalysisHistory } from '../models/AnalysisHistory.js';
 import { LANGUAGE_IDS } from '../services/execution/index.js';
 import { assertObjectId } from '../services/history.service.js';
 import { notFound } from '../utils/errors.js';
+import { upgradeStoredReview } from '../services/ai/legacy.js';
 import { validate } from '../utils/validate.js';
 
 const listQuery = z.object({
@@ -29,7 +30,7 @@ export async function list(req: Request, res: Response) {
   const docs = await AnalysisHistory.find(filter)
     .sort({ createdAt: -1, _id: -1 })
     .limit(q.limit + 1)
-    .select('title language createdAt updatedAt execution.status staticAnalysis.timeComplexity.value aiReview.generatedAt')
+    .select('title language createdAt updatedAt analysisStatus execution.status staticAnalysis.timeComplexity.value aiReview.generatedAt score.overall score.status')
     .lean();
   const page = docs.slice(0, q.limit);
   res.json({
@@ -42,10 +43,17 @@ export async function list(req: Request, res: Response) {
       executionStatus: (d.execution as { status?: string } | null)?.status ?? null,
       timeComplexity: (d.staticAnalysis as { timeComplexity?: { value?: string } } | null)?.timeComplexity?.value ?? null,
       hasAiReview: Boolean((d.aiReview as { generatedAt?: string } | null)?.generatedAt),
-      score: null,
+      analysisStatus: d.analysisStatus ?? null,
+      score: scoreSummary(d.score),
     })),
     nextCursor: docs.length > q.limit ? String(page[page.length - 1]._id) : null,
   });
+}
+
+function scoreSummary(raw: unknown): { overall: number | null; status: string } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const s = raw as { overall?: unknown; status?: unknown };
+  return { overall: typeof s.overall === 'number' ? s.overall : null, status: typeof s.status === 'string' ? s.status : 'unavailable' };
 }
 
 async function findOwned(req: Request) {
@@ -68,8 +76,10 @@ export async function get(req: Request, res: Response) {
       stdin: d.stdin,
       execution: d.execution,
       staticAnalysis: d.staticAnalysis,
-      aiReview: d.aiReview,
-      score: null,
+      aiReview: upgradeStoredReview(d.aiReview),
+      score: d.score ?? null,
+      analysisStatus: d.analysisStatus ?? null,
+      stageSummary: d.stageSummary ?? null,
       createdAt: d.createdAt,
       updatedAt: d.updatedAt,
     },

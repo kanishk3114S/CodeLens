@@ -8,6 +8,7 @@
  */
 import type {
   AiReview,
+  AnalysisJob,
   AuthResponse,
   Capabilities,
   ComplexityResult,
@@ -144,6 +145,10 @@ export const api = {
     request<{ complexity: ComplexityResult; sessionId: string | null }>('/analysis/complexity', json(input, signal)),
   aiReview: (input: Submission, signal?: AbortSignal) =>
     request<{ aiReview: AiReview; sessionId: string | null }>('/analysis/ai', json(input, signal)),
+  /** Starts the full pipeline; poll analysis(id) until its status is no longer queued or running. */
+  startAnalysis: (input: Submission, signal?: AbortSignal) => request<{ analysis: AnalysisJob }>('/analysis', json(input, signal)),
+  analysis: (id: string, signal?: AbortSignal) =>
+    request<{ analysis: AnalysisJob }>(`/analysis/${encodeURIComponent(id)}`, { signal }),
   sessions: (params: { cursor?: string | null; language?: string }, signal?: AbortSignal) => {
     const q = new URLSearchParams({ limit: '20' });
     if (params.cursor) q.set('cursor', params.cursor);

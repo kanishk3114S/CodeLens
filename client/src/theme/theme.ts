@@ -9,7 +9,7 @@
 export type Theme = 'light' | 'dark';
 
 export const THEME_STORAGE_KEY = 'codelens-theme';
-const THEME_COLOURS: Record<Theme, string> = { light: '#f7f9fc', dark: '#0b1220' };
+const THEME_COLOURS: Record<Theme, string> = { light: '#f7f9fc', dark: '#090A0C' };
 const systemDark = () => window.matchMedia('(prefers-color-scheme: dark)');
 
 function storedTheme(): Theme | null {

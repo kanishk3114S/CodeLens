@@ -168,3 +168,127 @@ test('a 64 KB submission is analysed in well under two seconds', () => {
   assert.equal(r.timeComplexity.value, 'O(n²)');
   assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
 });
+
+// ---------------------------------------------------------------- Phase 2: required cases and compositions
+
+test('two sequential loops compose to O(n), not O(n²)', () => {
+  const r = t('cpp', `long f(vector<int>& a) {
+  int n = a.size(); long s = 0;
+  for (int i = 0; i < n; i++) s += a[i];
+  for (int j = 0; j < n; j++) s -= a[j];
+  return s;
+}`);
+  assert.equal(r.timeComplexity.value, 'O(n)');
+  assert.equal(r.timeComplexity.confidence, 'high');
+  assert.ok(!r.patterns.some((p) => p.name === 'Nested loops'));
+});
+
+test('three nested loops are O(n³)', () => {
+  const r = t('cpp', `int f(int n) { int c = 0;
+  for (int i = 0; i < n; i++)
+    for (int j = 0; j < n; j++)
+      for (int k = 0; k < n; k++) c++;
+  return c; }`);
+  assert.equal(r.timeComplexity.value, 'O(n³)');
+  assert.equal(r.structure.maxLoopNesting, 3);
+});
+
+test('a nested pair followed by a single loop is O(n²): the larger term wins', () => {
+  const r = t('java', `class A { int f(int n) { int c = 0;
+  for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) c++;
+  for (int k = 0; k < n; k++) c++;
+  return c; } }`);
+  assert.equal(r.timeComplexity.value, 'O(n²)');
+  assert.equal(r.bottlenecks[0]?.line, 2);
+  assert.equal(r.bottlenecks[0]?.cost, 'O(n²)');
+});
+
+test('a linear loop around a doubling loop is O(n log n)', () => {
+  const r = t('java', `class A { int f(int n) { int c = 0; for (int i = 0; i < n; i++) for (int j = 1; j < n; j *= 2) c++; return c; } }`);
+  assert.equal(r.timeComplexity.value, 'O(n log n)');
+});
+
+test('repeated halving is O(log n) in every loop form', () => {
+  assert.equal(t('cpp', `int f(int n) { int c = 0; while (n > 1) { n /= 2; c++; } return c; }`).timeComplexity.value, 'O(log n)');
+  assert.equal(t('python', `def f(n):\n    c = 0\n    while n > 1:\n        n //= 2\n        c += 1\n    return c`).timeComplexity.value, 'O(log n)');
+  assert.equal(t('javascript', `function f(n) { let c = 0; for (let i = n; i > 1; i = Math.floor(i / 2)) c++; return c; }`).timeComplexity.value, 'O(log n)');
+});
+
+test('simple linear recursion is O(n) time with an O(n) call stack', () => {
+  const r = t('java', `class A { static long fact(int n) { if (n <= 1) return 1; return n * fact(n - 1); } }`);
+  assert.equal(r.timeComplexity.value, 'O(n)');
+  assert.equal(r.spaceComplexity.value, 'O(n)');
+  assert.equal(r.recursion.stackDepth, 'O(n)');
+  assert.match(r.spaceBreakdown.recursionStack ?? '', /O\(n\)/);
+});
+
+test('binary recursion without memoisation is exponential', () => {
+  const r = t('javascript', `function fib(n) { if (n < 2) return n; return fib(n - 1) + fib(n - 2); }`);
+  assert.equal(r.timeComplexity.value, 'O(2^n)');
+  assert.notEqual(r.timeComplexity.confidence, 'high');
+});
+
+test('a prefix array of n + 1 elements is O(n) auxiliary space, listed in the breakdown', () => {
+  const r = t('java', `class A { int[] pre(int[] a) { int n = a.length; int[] p = new int[n + 1]; for (int i = 0; i < n; i++) p[i + 1] = p[i] + a[i]; return p; } }`);
+  assert.equal(r.spaceComplexity.value, 'O(n)');
+  assert.ok(r.spaceBreakdown.auxiliary.some((s) => s.growth === 'O(n)' && s.line === 1));
+  assert.match(r.spaceBreakdown.inputNote, /Input storage is excluded/);
+});
+
+test('scanning the input in place is O(1) auxiliary space', () => {
+  const r = t('python', `def mx(a):\n    best = a[0]\n    for x in a:\n        if x > best:\n            best = x\n    return best`);
+  assert.equal(r.timeComplexity.value, 'O(n)');
+  assert.equal(r.spaceComplexity.value, 'O(1)');
+  assert.equal(r.spaceComplexity.confidence, 'high');
+});
+
+test('mutual recursion is inconclusive, never a confident guess', () => {
+  const r = t('python', `def is_even(n):\n    if n == 0:\n        return True\n    return is_odd(n - 1)\n\ndef is_odd(n):\n    if n == 0:\n        return False\n    return is_even(n - 1)`);
+  assert.equal(r.timeComplexity.value, 'Inconclusive');
+  assert.equal(r.timeComplexity.confidence, 'inconclusive');
+  assert.equal(r.recursion.detected, true);
+  assert.equal(r.spaceComplexity.confidence, 'low');
+});
+
+test('a recursive call nested in recursive arguments (Ackermann) is inconclusive', () => {
+  const r = t('cpp', `int ack(int m, int n) { if (m == 0) return n + 1; if (n == 0) return ack(m - 1, 1); return ack(m - 1, ack(m, n - 1)); }`);
+  assert.equal(r.timeComplexity.confidence, 'inconclusive');
+  assert.ok(!r.patterns.some((p) => p.name === 'Divide and conquer'), 'a parameter named m is not a midpoint');
+});
+
+test('BFS over an adjacency list is O(V + E) time and O(V) space', () => {
+  const r = t('python', `from collections import deque
+def bfs(adj, s):
+    seen = {s}
+    q = deque([s])
+    while q:
+        u = q.popleft()
+        for v in adj[u]:
+            if v not in seen:
+                seen.add(v)
+                q.append(v)
+    return seen`);
+  assert.equal(r.timeComplexity.value, 'O(n)');
+  assert.equal(r.spaceComplexity.value, 'O(n)');
+  assert.ok(r.patterns.some((p) => p.name === 'Breadth-first search'));
+  assert.ok(r.limitations.some((l) => /V \+ E/.test(l)));
+});
+
+test('C++ BFS with a range-for over adj[u] is also O(V + E)', () => {
+  const r = t('cpp', `vector<int> bfs(vector<vector<int>>& adj, int s) {
+  vector<int> dist(adj.size(), -1); queue<int> q; q.push(s); dist[s] = 0;
+  while (!q.empty()) { int u = q.front(); q.pop();
+    for (int v : adj[u]) if (dist[v] == -1) { dist[v] = dist[u] + 1; q.push(v); } }
+  return dist;
+}`);
+  assert.equal(r.timeComplexity.value, 'O(n)');
+  assert.equal(r.spaceComplexity.value, 'O(n)');
+});
+
+test('every result carries the Phase 2 fields, even when inconclusive', () => {
+  for (const r of [t('cpp', ''), t('cpp', 'int main() { for (;;) {')]) {
+    assert.deepEqual(r.bottlenecks, []);
+    assert.deepEqual(r.spaceBreakdown.auxiliary, []);
+    assert.equal(r.structure.maxLoopNesting, 0);
+  }
+});

@@ -14,7 +14,7 @@ export interface ExecutionResult {
   stdout: string;
   stderr: string;
   compileOutput: string;
-  /** Wall-clock CPU time the provider reports, in milliseconds; null when it reports none. */
+  /** CPU time the provider reports for this run, in milliseconds; null when it reports none. */
   timeMs: number | null;
   /** Peak memory the provider reports, in kilobytes; null when it reports none. */
   memoryKb: number | null;

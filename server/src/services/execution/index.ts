@@ -19,5 +19,11 @@ export function getExecutionProvider(): ExecutionProvider {
 }
 
 export const executionEnabled = () => provider !== null;
+
+/** Tests only: swap in a stand-in provider (or null for "not configured"). Never called by the app. */
+export function setExecutionProviderForTests(next: ExecutionProvider | null): void {
+  if (process.env.NODE_ENV !== 'test') throw new Error('setExecutionProviderForTests is for tests only');
+  provider = next;
+}
 export * from './languages.js';
 export type * from './types.js';

@@ -14,8 +14,11 @@ const analysisHistorySchema = new Schema(
     execution: { type: Schema.Types.Mixed, default: null },
     staticAnalysis: { type: Schema.Types.Mixed, default: null },
     aiReview: { type: Schema.Types.Mixed, default: null },
-    // No scoring rubric is implemented yet, so no score is ever stored (see README: Scoring).
+    // The rubric's explainable score report (services/scoring/rubric.ts), with its rubricVersion.
     score: { type: Schema.Types.Mixed, default: null },
+    // Overall outcome of a full analysis (completed / partial / failed) and why each stage ended as it did.
+    analysisStatus: { type: String, enum: ['completed', 'partial', 'failed', null], default: null },
+    stageSummary: { type: Schema.Types.Mixed, default: null },
   },
   { timestamps: true, minimize: false },
 );

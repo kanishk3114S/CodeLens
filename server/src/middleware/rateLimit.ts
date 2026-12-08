@@ -57,3 +57,12 @@ export const aiLimiter = rateLimit({
   keyGenerator: perUser,
   message: limited('You have reached the AI review limit for this hour.'),
 });
+
+/** Status polling for a running analysis: cheap reads, but still bounded per user. */
+export const pollLimiter = rateLimit({
+  ...base,
+  windowMs: 60 * 1000,
+  limit: 240,
+  keyGenerator: perUser,
+  message: limited('Checking analysis status too often. Please wait a moment.'),
+});

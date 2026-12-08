@@ -2,16 +2,72 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, ApiError } from '../api';
 import CodeEditor from '../components/CodeEditor';
-import Report, { type ReportData, type Slot, type TabId } from '../report/Report';
-import type { Capabilities, ExecutionResult, LanguageId, Submission } from '../types';
+import type { EditorHandle } from '../components/monaco';
+import Report, { type TabId } from '../report/Report';
+import { IDLE_REPORT, type ReportData, type Slot, type SlotError } from '../report/model';
+import type { AnalysisJob, Capabilities, ExecutionResult, LanguageId, SessionDetail, Stage, Submission } from '../types';
 import { STARTERS } from './starters';
 
 const CODE_LIMIT = 64 * 1024;
 const STDIN_LIMIT = 16 * 1024;
 const bytes = (s: string) => new TextEncoder().encode(s).length;
-const IDLE: ReportData = { execution: { state: 'idle' }, complexity: { state: 'idle' }, ai: { state: 'idle' } };
+/** How long the page keeps polling one analysis before it stops waiting. */
+const POLL_LIMIT_MS = 3 * 60_000;
 
 type Drafts = Record<LanguageId, string>;
+
+const toSlotError = (err: unknown): SlotError =>
+  err instanceof ApiError ? { code: err.code, message: err.message } : { code: 'error', message: err instanceof Error ? err.message : 'Something went wrong.' };
+
+const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    const t = window.setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => {
+      window.clearTimeout(t);
+      reject(new DOMException('Aborted', 'AbortError'));
+    }, { once: true });
+  });
+
+/** One pipeline stage as a report slot. While the job is active, a stage not yet finished shows as loading. */
+function stageSlot<T>(stage: Stage<T>, active: boolean): Slot<T> {
+  if (stage.status === 'completed' && stage.data) return { state: 'done', data: stage.data };
+  if (stage.status === 'failed') return { state: 'error', error: stage.error ?? { code: 'error', message: 'This part of the analysis failed.' } };
+  if (stage.status === 'skipped') return { state: 'skipped', error: stage.error ?? { code: 'skipped', message: 'This part of the analysis was not run.' } };
+  return active ? { state: 'loading' } : { state: 'error', error: { code: 'incomplete', message: 'This part of the analysis did not finish.' } };
+}
+
+function jobToReport(job: AnalysisJob): ReportData {
+  const active = job.status === 'queued' || job.status === 'running';
+  return {
+    execution: stageSlot(job.stages.execution, active),
+    complexity: stageSlot(job.stages.complexity, active),
+    ai: stageSlot(job.stages.ai, active),
+    score: job.score
+      ? { state: 'done', data: job.score }
+      : active
+        ? { state: 'loading' }
+        : { state: 'error', error: { code: 'score_failed', message: 'The score could not be computed for this analysis.' } },
+    analysis: { status: job.status, history: job.history },
+  };
+}
+
+function sessionToReport(s: SessionDetail): ReportData {
+  const summary = s.stageSummary;
+  const slot = <T,>(data: T | null, key: 'execution' | 'complexity' | 'ai'): Slot<T> => {
+    if (data) return { state: 'done', data };
+    const st = summary?.[key];
+    if (st?.status === 'failed') return { state: 'error', error: st.error ?? { code: 'error', message: 'This part of the analysis failed.' } };
+    if (st?.status === 'skipped') return { state: 'skipped', error: st.error ?? { code: 'skipped', message: 'This part of the analysis was not run.' } };
+    return { state: 'idle' };
+  };
+  return {
+    execution: slot(s.execution, 'execution'),
+    complexity: slot(s.staticAnalysis, 'complexity'),
+    ai: slot(s.aiReview, 'ai'),
+    score: s.score ? { state: 'done', data: s.score } : { state: 'idle' },
+    analysis: s.analysisStatus ? { status: s.analysisStatus, history: null } : null,
+  };
+}
 
 export default function WorkspacePage() {
   const [params, setParams] = useSearchParams();
@@ -25,9 +81,11 @@ export default function WorkspacePage() {
   const [drafts, setDrafts] = useState<Drafts>({ ...STARTERS });
   const [stdin, setStdin] = useState('');
   const [save, setSave] = useState(false);
-  const [report, setReport] = useState<ReportData>(IDLE);
+  const [report, setReport] = useState<ReportData>(IDLE_REPORT);
+  const [reportLanguage, setReportLanguage] = useState<LanguageId>('cpp');
   const [tab, setTab] = useState<TabId>('execution');
   const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState<'run' | 'analyze' | null>(null);
   // the saved session last opened (or that failed to open); while it differs from ?session=, one is loading
   const [settledId, setSettledId] = useState<string | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
@@ -41,12 +99,18 @@ export default function WorkspacePage() {
     id: null,
     pending: null,
   });
+  const busyRef = useRef(false);
+  const pollRef = useRef<AbortController | null>(null);
+  const editorRef = useRef<EditorHandle | null>(null);
 
   const code = drafts[language];
   const loadingSession = openId !== null && settledId !== openId;
   const stdinId = useId();
   const saveId = useId();
   const languageId = useId();
+
+  // stop polling when the page goes away
+  useEffect(() => () => pollRef.current?.abort(), []);
 
   /* ---------------------------------------------------------------- capabilities */
   useEffect(() => {
@@ -98,6 +162,7 @@ export default function WorkspacePage() {
     api
       .session(openId, controller.signal)
       .then(({ session }) => {
+        pollRef.current?.abort();
         versionRef.current += 1;
         const v = versionRef.current;
         setVersion(v);
@@ -105,15 +170,13 @@ export default function WorkspacePage() {
         sessionRef.current = { version: v, id: session.id, pending: null };
         setSavedId(session.id);
         setLanguage(session.language);
+        setReportLanguage(session.language);
         setDrafts((d) => ({ ...d, [session.language]: session.sourceCode }));
         setStdin(session.stdin);
         setSave(true);
-        setReport({
-          execution: session.execution ? { state: 'done', data: session.execution } : { state: 'idle' },
-          complexity: session.staticAnalysis ? { state: 'done', data: session.staticAnalysis } : { state: 'idle' },
-          ai: session.aiReview ? { state: 'done', data: session.aiReview } : { state: 'idle' },
-        });
-        setTab(session.execution ? 'execution' : session.staticAnalysis ? 'complexity' : 'ai');
+        const next = sessionToReport(session);
+        setReport(next);
+        setTab(next.score.state === 'done' && next.score.data.overall !== null ? 'score' : session.execution ? 'execution' : session.staticAnalysis ? 'complexity' : 'quality');
         setNotice(`Opened “${session.title}”. New runs and analyses update this saved session until you edit the code.`);
       })
       .catch((err: Error) => {
@@ -134,84 +197,127 @@ export default function WorkspacePage() {
     return null;
   };
 
-  /**
-   * Sends one request. With "Save to history" on, the first request of this code version creates the
-   * session and the rest wait for it and add to the same one, so a run and an analysis never make two.
-   */
-  async function send<T extends { sessionId: string | null }>(call: (input: Submission) => Promise<T>): Promise<T> {
-    const v = versionRef.current;
-    const base: Submission = { language, code, stdin, save };
-    if (!save) return call(base);
+  /** Claims the single in-flight slot (a ref, so a double click in one frame cannot start two). */
+  const claim = (kind: 'run' | 'analyze') => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
+    setBusy(kind);
+    return true;
+  };
+  const release = () => {
+    busyRef.current = false;
+    setBusy(null);
+  };
+
+  /** The saved session for this code version, waiting for one that is being created. */
+  async function knownSession(v: number): Promise<string | undefined> {
     const s = sessionRef.current;
     if (s.version === v && s.pending) await s.pending.catch(() => null);
-    const known = sessionRef.current.version === v ? sessionRef.current.id : null;
-    if (known) return call({ ...base, sessionId: known });
-    const request = call(base);
-    const pending = request.then((r) => r.sessionId);
-    sessionRef.current = { version: v, id: null, pending };
-    try {
-      const result = await request;
-      if (sessionRef.current.version === v) {
-        sessionRef.current = { version: v, id: result.sessionId, pending: null };
-        setSavedId(result.sessionId);
-      }
-      return result;
-    } catch (err) {
-      if (sessionRef.current.version === v) sessionRef.current = { version: v, id: null, pending: null };
-      throw err;
-    }
+    return sessionRef.current.version === v ? (sessionRef.current.id ?? undefined) : undefined;
+  }
+
+  /** Records the session a request saved into, unless the code changed meanwhile. */
+  function remember(v: number, id: string | null) {
+    if (sessionRef.current.version !== v) return;
+    sessionRef.current = { version: v, id, pending: null };
+    setSavedId(id);
   }
 
   const run = async () => {
     const problem = validate();
     if (problem) return setNotice(problem);
-    if (!canRun || report.execution.state === 'loading') return;
+    if (!canRun || !claim('run')) return;
     setNotice(null);
     setTab('execution');
-    setReportVersion(versionRef.current);
-    setReport((r) => ({ ...r, execution: { state: 'loading' } }));
+    const v = versionRef.current;
+    setReportVersion(v);
+    setReportLanguage(language);
+    // a plain run is not part of an analysis: drop the score and status so they never mix with this run
+    setReport((r) => ({ ...r, execution: { state: 'loading' }, score: { state: 'idle' }, analysis: null }));
     let next: Slot<ExecutionResult>;
     try {
-      const { execution } = await send(api.execute);
+      const input: Submission = { language, code, stdin, save };
+      if (save) input.sessionId = await knownSession(v);
+      const { execution, sessionId } = await api.execute(input);
+      if (save) remember(v, sessionId);
       next = { state: 'done', data: execution };
     } catch (err) {
-      next = { state: 'error', error: err as Error };
+      next = { state: 'error', error: toSlotError(err) };
+    } finally {
+      release();
     }
     setReport((r) => ({ ...r, execution: next }));
   };
 
-  const analyzing = report.complexity.state === 'loading' || report.ai.state === 'loading';
   const analyze = async () => {
     const problem = validate();
     if (problem) return setNotice(problem);
-    if (analyzing) return;
+    if (!capabilities || !claim('analyze')) return;
     setNotice(null);
     setTab('complexity');
-    setReportVersion(versionRef.current);
-    const aiReady = capabilities?.ai.status === 'ready';
-    setReport((r) => ({ ...r, complexity: { state: 'loading' }, ai: aiReady ? { state: 'loading' } : { state: 'idle' } }));
+    const v = versionRef.current;
+    setReportVersion(v);
+    setReportLanguage(language);
+    setReport({ execution: { state: 'loading' }, complexity: { state: 'loading' }, ai: { state: 'loading' }, score: { state: 'loading' }, analysis: { status: 'queued', history: null } });
 
-    // the analyzer answers in milliseconds; the review starts at once alongside it (send() makes it
-    // wait for the session the analyzer's request creates when saving)
-    const complexity = send(api.complexity).then(
-      ({ complexity }) => setReport((r) => ({ ...r, complexity: { state: 'done', data: complexity } })),
-      (err: Error) => setReport((r) => ({ ...r, complexity: { state: 'error', error: err } })),
-    );
-    const ai = aiReady
-      ? send(api.aiReview).then(
-          ({ aiReview }) => setReport((r) => ({ ...r, ai: { state: 'done', data: aiReview } })),
-          (err: Error) => setReport((r) => ({ ...r, ai: { state: 'error', error: err } })),
-        )
-      : Promise.resolve();
-    await Promise.all([complexity, ai]);
+    pollRef.current?.abort();
+    const controller = new AbortController();
+    pollRef.current = controller;
+
+    // while saving, a Run started meanwhile waits for the session this analysis creates
+    let settle: (id: string | null) => void = () => {};
+    const savedSession = new Promise<string | null>((resolve) => (settle = resolve));
+    try {
+      const input: Submission = { language, code, stdin, save };
+      if (save) {
+        input.sessionId = await knownSession(v);
+        if (!input.sessionId && sessionRef.current.version === v) sessionRef.current = { version: v, id: null, pending: savedSession };
+      }
+      let { analysis: job } = await api.startAnalysis(input, controller.signal);
+      setReport(jobToReport(job));
+      const started = Date.now();
+      while (job.status === 'queued' || job.status === 'running') {
+        if (Date.now() - started > POLL_LIMIT_MS) {
+          setNotice('The analysis is taking longer than expected, so the page stopped waiting. Analyze again to retry.');
+          setReport((r) => ({ ...r, analysis: r.analysis && { ...r.analysis, status: 'failed' } }));
+          break;
+        }
+        await sleep(Date.now() - started < 10_000 ? 1000 : 2000, controller.signal);
+        ({ analysis: job } = await api.analysis(job.id, controller.signal));
+        setReport(jobToReport(job));
+      }
+      if (job.status !== 'queued' && job.status !== 'running') {
+        // land on the score when there is one; otherwise stay with the complexity estimate
+        if (job.score?.overall != null) setTab('score');
+        if (save) settle(job.history.status === 'saved' ? job.history.sessionId : null);
+        if (save && job.history.status === 'saved') remember(v, job.history.sessionId);
+      }
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') return;
+      const e = toSlotError(err);
+      setReport((r) => {
+        const fail = <T,>(s: Slot<T>): Slot<T> => (s.state === 'loading' ? { state: 'error', error: e } : s);
+        return { execution: fail(r.execution), complexity: fail(r.complexity), ai: fail(r.ai), score: fail(r.score), analysis: r.analysis && { ...r.analysis, status: 'failed' } };
+      });
+      setNotice(e.message);
+    } finally {
+      settle(null);
+      if (sessionRef.current.version === v && sessionRef.current.pending === savedSession && sessionRef.current.id === null) {
+        sessionRef.current = { version: v, id: null, pending: null };
+      }
+      if (pollRef.current === controller) {
+        pollRef.current = null;
+        release();
+      }
+    }
   };
 
   const clear = () => {
-    const changed = code !== STARTERS[language] || stdin || report !== IDLE;
+    const changed = code !== STARTERS[language] || stdin || report !== IDLE_REPORT;
     if (changed && !window.confirm('Clear the editor, the input and the report? Saved sessions are not affected.')) return;
     setDrafts((d) => ({ ...d, [language]: STARTERS[language] }));
     setStdin('');
-    setReport(IDLE);
+    setReport(IDLE_REPORT);
     setNotice(null);
     setTab('execution');
     bump();
@@ -224,8 +330,12 @@ export default function WorkspacePage() {
     bump();
   };
 
-  const stale = version !== reportVersion && (report.execution.state === 'done' || report.complexity.state === 'done' || report.ai.state === 'done');
-  const busyRun = report.execution.state === 'loading';
+  const stale = version !== reportVersion && [report.execution, report.complexity, report.ai].some((s) => s.state === 'done');
+  const onReady = useCallback((handle: EditorHandle | null) => {
+    editorRef.current = handle;
+  }, []);
+  // line references belong to the code the report was made from; once it changes they may point elsewhere
+  const onLine = stale || reportLanguage !== language ? undefined : (line: number) => editorRef.current?.revealLine(line);
 
   return (
     <main className="workspace" id="main">
@@ -240,7 +350,7 @@ export default function WorkspacePage() {
               className="select"
               value={language}
               onChange={(e) => changeLanguage(e.target.value as LanguageId)}
-              disabled={!capabilities || loadingSession}
+              disabled={!capabilities || loadingSession || busy !== null}
             >
               {(capabilities?.languages ?? []).map((l) => (
                 <option key={l.id} value={l.id}>
@@ -251,32 +361,33 @@ export default function WorkspacePage() {
               {!capabilities && <option value={language}>Loading…</option>}
             </select>
             <label className="check" htmlFor={saveId}>
-              <input id={saveId} type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} />
+              <input id={saveId} type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} disabled={busy !== null} />
               Save to history
             </label>
           </div>
           <div className="toolbar__group">
-            <button className="btn btn--secondary btn--sm" type="button" onClick={clear} disabled={busyRun || analyzing}>
+            <button className="btn btn--secondary btn--sm" type="button" onClick={clear} disabled={busy !== null}>
               Clear
             </button>
             <button
               className="btn btn--secondary btn--sm"
               type="button"
               onClick={analyze}
-              disabled={!capabilities || analyzing || loadingSession}
-              aria-busy={analyzing}
+              disabled={!capabilities || busy !== null || loadingSession}
+              aria-busy={busy === 'analyze'}
+              title="Run, analyze complexity, review and score"
             >
-              {analyzing ? 'Analyzing…' : 'Analyze'}
+              {busy === 'analyze' ? 'Analyzing…' : 'Analyze'}
             </button>
             <button
               className="btn btn--primary btn--sm"
               type="button"
               onClick={run}
-              disabled={!canRun || busyRun || loadingSession}
-              aria-busy={busyRun}
-              title={runBlockedReason ?? 'Run (Ctrl+Enter)'}
+              disabled={!canRun || busy !== null || loadingSession}
+              aria-busy={busy === 'run'}
+              title={runBlockedReason ?? 'Run only, no review (Ctrl+Enter)'}
             >
-              {busyRun ? 'Running…' : 'Run'}
+              {busy === 'run' ? 'Running…' : 'Run'}
             </button>
           </div>
         </div>
@@ -290,13 +401,20 @@ export default function WorkspacePage() {
             </button>
           </div>
         )}
-        {runBlockedReason && <p className="toolbar__note">Run is unavailable: {runBlockedReason}</p>}
+        {runBlockedReason && <p className="toolbar__note">Run is unavailable: {runBlockedReason} Analyze still estimates complexity.</p>}
 
         <div className="editor-frame">
           {loadingSession ? (
             <div className="editor-loading">Opening the saved session…</div>
           ) : (
-            <CodeEditor language={language} value={code} onChange={onCode} onRun={canRun ? run : undefined} label={`${languageInfo?.label ?? 'Code'} editor`} />
+            <CodeEditor
+              language={language}
+              value={code}
+              onChange={onCode}
+              onRun={canRun ? run : undefined}
+              onReady={onReady}
+              label={`${languageInfo?.label ?? 'Code'} editor`}
+            />
           )}
         </div>
 
@@ -331,7 +449,7 @@ export default function WorkspacePage() {
             Saved to <Link to="/history">history</Link>.
           </p>
         )}
-        <Report data={report} capabilities={capabilities} tab={tab} onTabChange={setTab} />
+        <Report data={report} capabilities={capabilities} language={reportLanguage} tab={tab} onTabChange={setTab} onLine={onLine} />
       </div>
     </main>
   );

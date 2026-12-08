@@ -8,7 +8,7 @@ import { cmp, format, LOG, max, mul, N, NLOGN, ONE, SQRT, type Term } from './te
  * The module boundary (analyzeComplexity) is where an AST-based analyzer can replace these rules later.
  */
 
-export const ANALYZER_VERSION = 'rules-0.1.0';
+export const ANALYZER_VERSION = 'rules-0.2.0';
 
 export type Confidence = 'high' | 'medium' | 'low' | 'inconclusive';
 export interface Estimate {
@@ -20,16 +20,28 @@ export interface Evidence {
   line: number;
   detail: string;
 }
+export interface SpaceItem {
+  line: number;
+  detail: string;
+  /** How the structure grows, as a Big-O term (O(1) for fixed-size storage). */
+  growth: string;
+}
 export interface ComplexityResult {
   analyzerVersion: string;
   language: string;
   isEstimate: true;
   timeComplexity: Estimate;
+  /** Auxiliary space: memory beyond the input (see spaceBreakdown.inputNote). */
   spaceComplexity: Estimate;
   recursion: { detected: boolean; functions: string[]; stackDepth: string | null };
   patterns: Array<{ name: string; evidence: string; line: number }>;
   observations: Array<{ message: string; line: number }>;
   evidence: Evidence[];
+  /** The code regions that set the time bound: the costliest loop nests and the dominant recursion. */
+  bottlenecks: Array<{ line: number; detail: string; cost: string }>;
+  spaceBreakdown: { auxiliary: SpaceItem[]; recursionStack: string | null; inputNote: string };
+  /** Structural facts used by the scoring rubric (deterministic, not a judgement). */
+  structure: { functions: Array<{ name: string; line: number; lines: number }>; maxLoopNesting: number };
   limitations: string[];
 }
 
@@ -46,6 +58,8 @@ interface Loop {
   factor: Term;
   note: string;
   confidence: Confidence;
+  /** A while loop that drains a queue or stack (a BFS/DFS work list). */
+  worklist?: boolean;
 }
 
 interface Fn {
@@ -277,7 +291,12 @@ function classifyLoop(loop: Loop, family: Family, patterns: PatternSink): void {
 
   if (loop.kind === 'for') {
     const [init = '', cond = '', update = ''] = splitTop(h, ';');
-    if (logUpdate.test(update) || /=\s*\w+\s*[*/]\s*\d/.test(update)) return set(LOG, 'the loop variable is multiplied or divided each step');
+    const loopVar = /([A-Za-z_]\w*)\s*=(?!=)/.exec(init)?.[1];
+    // i = i / 2, i = Math.floor(i / 2), i = i * 3, i = i >> 1: the variable is rescaled by a constant
+    const rescaled =
+      loopVar !== undefined &&
+      new RegExp(`\\b${reEscape(loopVar)}\\s*=(?!=)[^;]*\\b${reEscape(loopVar)}\\b\\s*(?:[*/]\\s*\\d|>>\\s*\\d|<<\\s*\\d)`).test(update);
+    if (logUpdate.test(update) || rescaled || /=\s*\w+\s*[*/]\s*\d/.test(update)) return set(LOG, 'the loop variable is multiplied or divided each step');
     if (/\w\s*\*\s*\w+\s*<=?/.test(cond)) return set(SQRT, 'the loop runs while i·i stays within the bound');
     const rhs = /(<=|<|>=|>|!=)\s*(.+)$/.exec(cond);
     const initValue = /=\s*(.+)$/.exec(init)?.[1] ?? '';
@@ -327,6 +346,7 @@ function classifyLoop(loop: Loop, family: Family, patterns: PatternSink): void {
     const queue = /\b(queue|deque|popleft|\.front\(\)|\.poll\(\)|\.shift\(\)|\bq\b)/i.test(b + h);
     if (queue) patterns.add('Breadth-first search', 'Items are taken from a queue until it is empty.', loop.line);
     else if (/\bstack\b|\.pop\(\)/i.test(b + h)) patterns.add('Depth-first search', 'Items are taken from an explicit stack until it is empty.', loop.line);
+    loop.worklist = true;
     return set(N, 'processes a container until it is empty: assumes each element is added a bounded number of times', 'medium');
   }
   if (/^\s*(true|True|1)\s*$/.test(h)) return set(N, 'an unconditional loop whose exit is inside the body', 'low');
@@ -472,7 +492,14 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
     'Library calls are modelled only for common sorting, searching, heap and container operations.',
   ];
 
-  const result = (time: Estimate, space: Estimate, rec: ComplexityResult['recursion']): ComplexityResult => ({
+  const INPUT_NOTE =
+    'Input storage is excluded: parameters and the collections passed in are not counted. Containers that hold input the program reads itself (for example from stdin) are counted, because the analyzer cannot tell them apart from working storage.';
+  const result = (
+    time: Estimate,
+    space: Estimate,
+    rec: ComplexityResult['recursion'],
+    extra: Partial<Pick<ComplexityResult, 'bottlenecks' | 'spaceBreakdown' | 'structure'>> = {},
+  ): ComplexityResult => ({
     analyzerVersion: ANALYZER_VERSION,
     language,
     isEstimate: true,
@@ -482,6 +509,9 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
     patterns: patterns.list,
     observations,
     evidence,
+    bottlenecks: extra.bottlenecks ?? [],
+    spaceBreakdown: extra.spaceBreakdown ?? { auxiliary: [], recursionStack: null, inputNote: INPUT_NOTE },
+    structure: extra.structure ?? { functions: [], maxLoopNesting: 0 },
     limitations,
   });
 
@@ -525,6 +555,24 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
     }
   }
 
+  // Graph traversal: a loop over a vertex's neighbours inside a queue/stack work loop examines each
+  // edge once over the whole traversal (aggregate analysis), so it adds O(V + E), not O(V · E).
+  const ADJACENCY = /\badj\w*\b|\bgraph\b|\bg\s*\[|\bneighbou?rs?\b|\bedges?\b|\bchildren\b|\.get\s*\(\s*\w+\s*\)/;
+  let graphTraversal = false;
+  for (const loop of loops) {
+    if (!(loop.kind === 'foreach' || loop.kind === 'for' || loop.kind === 'callback') || !ADJACENCY.test(loop.header)) continue;
+    let anc = loop.parent;
+    while (anc && !anc.worklist) anc = anc.parent;
+    if (!anc || loop.parent !== anc) continue;
+    loop.factor = ONE;
+    loop.confidence = 'medium';
+    loop.note = 'amortised: each vertex leaves the work list once, so across the whole traversal this loop examines every edge once (O(V + E))';
+    graphTraversal = true;
+  }
+  if (graphTraversal) {
+    limitations.push('For graph traversals n stands for V + E (vertices plus edges), assuming each vertex is added to the work list at most once (a visited set).');
+  }
+
   const fns = findFunctions(text, family, source);
   const callCosts = findCallCosts(text, language, family);
   const confidence: { value: Confidence; reasons: string[] } = { value: 'high', reasons: [] };
@@ -561,6 +609,8 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
   let stackTerm: Term = ONE;
   let stackNote = '';
   let timeOverride: Estimate | null = null;
+  /** Reasons the time bound cannot be stated at all (unsupported recursion shapes). */
+  const unsupported: string[] = [];
 
   for (const f of fns) {
     const calls = selfCalls(text, f);
@@ -574,7 +624,14 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
         const l = innermostLoop(c.pos);
         return l !== null && l.start > f.bodyStart && /\badj|graph|\bg\s*\[|neighbou?r|children|edges/.test(l.header);
       });
-    const halving = /\/\s*2|>>\s*1|\/\/\s*2|\bmid\b|\bm\s*[-+]\s*1\b|\bm\b/.test(allArgs);
+    // Halving: an argument divides by two directly, or uses a variable the body computed by halving
+    // (int m = (l + r) / 2). A parameter that merely happens to be called m does not count.
+    const HALF = /\/\s*2\b|>>\s*1\b|\/\/\s*2\b/;
+    const halfVars = [...body.matchAll(/\b([A-Za-z_]\w*)\s*=(?!=)([^;\n]*)/g)].filter((x) => HALF.test(x[2])).map((x) => x[1]);
+    const halving = HALF.test(allArgs) || halfVars.some((v) => new RegExp(`\\b${reEscape(v)}\\b`).test(allArgs));
+    // A recursive call nested in another recursive call's arguments (Ackermann-style) has no
+    // recurrence shape this analyzer can solve.
+    const nestedSelf = calls.some((c) => new RegExp(`(?<![\\w$.])(?:this\\.|self\\.)?${reEscape(f.name)}\\s*\\(`).test(c.args));
     const inLoop = calls.some((c) => {
       const l = innermostLoop(c.pos);
       return l !== null && l.start >= f.bodyStart && l.start < f.bodyEnd;
@@ -583,6 +640,16 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
     evidence.push({ line: f.line, detail: `${f.name} calls itself ${k === 1 ? 'once' : `${k} times`} in its body` });
     patterns.add('Recursion', `${f.name} calls itself.`, f.line);
 
+    if (nestedSelf) {
+      recursion.set(f, {
+        time: () => null,
+        stack: N,
+        conf: 'low',
+        note: `${f.name} passes the result of a recursive call into another recursive call, a recurrence this analyzer cannot solve`,
+      });
+      unsupported.push(`${f.name} nests a recursive call inside another recursive call's arguments. Its growth (it can be faster than exponential) is not modelled.`);
+      continue;
+    }
     if (structural) {
       patterns.add('Depth-first search', `${f.name} recurses into child nodes or neighbours.`, f.line);
       recursion.set(f, {
@@ -634,6 +701,10 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
       const gCallsF = userCalls.some((c) => c.fn === f && c.pos >= g.bodyStart && c.pos < g.bodyEnd);
       if (fCallsG && gCallsF && f.name < g.name) {
         limitations.push(`${f.name} and ${g.name} call each other (mutual recursion), which this analyzer does not model.`);
+        unsupported.push(`${f.name} and ${g.name} call each other (mutual recursion), so their combined recurrence is not modelled.`);
+        if (!recursiveNames.includes(f.name)) recursiveNames.push(f.name);
+        if (!recursiveNames.includes(g.name)) recursiveNames.push(g.name);
+        patterns.add('Recursion', `${f.name} and ${g.name} call each other.`, f.line);
         lowerTo('low', 'mutual recursion');
       }
     }
@@ -733,7 +804,13 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
   }
 
   let timeEstimate: Estimate;
-  if (time === null) {
+  if (unsupported.length) {
+    timeEstimate = {
+      value: 'Inconclusive',
+      confidence: 'inconclusive',
+      reason: `${dedupe(unsupported).join(' ')} No Big-O bound is given rather than a guess.`,
+    };
+  } else if (time === null) {
     const memoFn = [...recursion.entries()].find(([, r]) => r.time(ONE) === null);
     timeOverride = {
       value: 'Inconclusive',
@@ -755,7 +832,7 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
       reason: `${dominant}${why}`,
     };
     if (!loops.length && !recursion.size && !callCosts.length) {
-      timeEstimate.confidence = 'medium';
+      timeEstimate.confidence = lower(confidence.value, 'medium');
       timeEstimate.reason = 'No loops, recursion or costly library calls were found, so the work does not grow with the input as far as this analyzer can see.';
     }
   }
@@ -765,6 +842,11 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
   let spaceTerm = space.term;
   let spaceReason = space.reason;
   let spaceConf = space.confidence;
+  if (unsupported.length && recursion.size === 0) {
+    // mutual recursion: there is a call stack, but its depth is not modelled
+    spaceConf = lower(spaceConf, 'low');
+    spaceReason += ' Functions here call each other recursively; the depth of that call stack is not modelled.';
+  }
   if (cmp(stackTerm, spaceTerm) > 0) {
     spaceTerm = stackTerm;
     spaceReason = `Dominated by the call stack: ${stackNote}.`;
@@ -775,11 +857,55 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
   limitations.push('Space is auxiliary space: memory used beyond the input. Containers that hold input you read yourself (for example from stdin) are counted as auxiliary, because the analyzer cannot tell them apart.');
   if (recursion.size) limitations.push('Recursion depth assumes the worst case (for trees, an unbalanced tree).');
 
-  return result(timeEstimate, { value: format(spaceTerm), confidence: spaceConf, reason: spaceReason }, {
-    detected: recursion.size > 0,
-    functions: recursiveNames,
-    stackDepth: recursion.size ? format(stackTerm) : null,
-  });
+  // Bottlenecks: the outermost loop nests (per function) whose cost is the largest, plus the
+  // recursion when it is what sets the bound. Costs are per call of the enclosing function.
+  const bottlenecks: ComplexityResult['bottlenecks'] = [];
+  if (!unsupported.length) {
+    const outer = loops.filter((l) => !l.parent || fnOf(l.parent.start) !== fnOf(l.start));
+    const costed = outer.map((l) => ({ l, cost: loopCost(l, fnOf(l.start)) })).filter((x): x is { l: Loop; cost: Term } => x.cost !== null);
+    const top = costed.reduce<Term>((m, x) => (cmp(x.cost, m) > 0 ? x.cost : m), ONE);
+    if (cmp(top, ONE) > 0) {
+      for (const { l, cost } of costed) {
+        if (cmp(cost, top) !== 0) continue;
+        const owner = fnOf(l.start);
+        bottlenecks.push({ line: l.line, cost: format(cost), detail: `${owner ? `In ${owner.name}: ` : ''}the loop starting here (${l.note})` });
+      }
+    }
+    for (const [f, rec] of recursion) {
+      const c = fnCost.get(f);
+      if (c && time && cmp(c, time) === 0 && cmp(c, top) >= 0) bottlenecks.push({ line: f.line, cost: format(c), detail: rec.note });
+    }
+    for (const o of observations) bottlenecks.push({ line: o.line, cost: 'repeated work', detail: o.message });
+  }
+
+  let maxLoopNesting = 0;
+  for (const l of loops) {
+    let d = 1;
+    for (let p = l.parent; p; p = p.parent) d++;
+    maxLoopNesting = Math.max(maxLoopNesting, d);
+  }
+
+  return result(
+    timeEstimate,
+    { value: format(spaceTerm), confidence: spaceConf, reason: spaceReason },
+    {
+      detected: recursiveNames.length > 0,
+      functions: recursiveNames,
+      stackDepth: recursion.size ? format(stackTerm) : null,
+    },
+    {
+      bottlenecks: bottlenecks.slice(0, 8),
+      spaceBreakdown: {
+        auxiliary: space.items.slice(0, 12),
+        recursionStack: cmp(stackTerm, ONE) > 0 ? `${format(stackTerm)}: ${stackNote}` : null,
+        inputNote: INPUT_NOTE,
+      },
+      structure: {
+        functions: fns.map((f) => ({ name: f.name, line: f.line, lines: lineOf(text, f.bodyEnd) - f.line + 1 })),
+        maxLoopNesting,
+      },
+    },
+  );
 }
 
 const dedupe = (xs: string[]) => [...new Set(xs)];
@@ -814,7 +940,7 @@ function analyzeSpace(
   fns: Fn[],
   recursion: Map<Fn, unknown>,
   innermostLoop: (pos: number) => Loop | null,
-): { term: Term; reason: string; confidence: Confidence } {
+): { term: Term; reason: string; confidence: Confidence; items: SpaceItem[] } {
   const found: Array<{ term: Term; line: number; detail: string; conf: Confidence }> = [];
   const add = (pos: number, term: Term, detail: string, conf: Confidence = 'high') => found.push({ term, line: lineOf(text, pos), detail, conf });
   const sizeTerm = (expr: string) => (isLiteral(expr) ? ONE : N);
@@ -867,8 +993,8 @@ function analyzeSpace(
       : language === 'java'
         ? /\b(?:List|ArrayList|LinkedList|Map|HashMap|TreeMap|Set|HashSet|TreeSet|Deque|ArrayDeque|Queue|PriorityQueue|Stack|StringBuilder)\b[^;=]*?\s(\w+)\s*=\s*new\b/g
         : language === 'javascript'
-          ? /\b(?:const|let|var)\s+(\w+)\s*=\s*(?:\[\s*\]|\{\s*\}|new\s+(?:Map|Set|Array)\s*\(\s*\)|'')/g
-          : /^[ \t]*(\w+)\s*=\s*(?:\[\s*\]|\{\s*\}|set\(\)|dict\(\)|deque\(\s*\)|collections\.deque\(\s*\)|defaultdict\([^)]*\)|Counter\(\s*\)|'')/gm;
+          ? /\b(?:const|let|var)\s+(\w+)\s*=\s*(?:\[[^\]\n]*\]|\{\s*\}|new\s+(?:Map|Set|Array)\s*\([^)\n]*\)|''|"")/g
+          : /^[ \t]*(\w+)\s*=\s*(?:\[[^\]\n]*\]|\{[^}\n]*\}|set\([^)\n]*\)|dict\([^)\n]*\)|(?:collections\.)?deque\((?:[^()\n]|\([^()\n]*\))*\)|defaultdict\([^)\n]*\)|Counter\(\s*\)|''|"")/gm;
   while ((m = declRe.exec(text))) {
     const name = m[2] ?? m[1];
     const grow = new RegExp(
@@ -879,19 +1005,36 @@ function analyzeSpace(
     while ((g = grow.exec(text))) {
       const inLoop = innermostLoop(g.index);
       const inRec = fns.some((f) => recursion.has(f) && g!.index >= f.bodyStart && g!.index < f.bodyEnd);
-      if ((inLoop && inLoop.factor !== ONE) || inRec) {
+      // A loop grows the container with the input if it, or any loop around it, runs a growing
+      // number of times; an amortised loop (sliding window, graph edges) runs n times in total.
+      let growing = false;
+      for (let l = inLoop; l && !growing; l = l.parent) growing = l.factor !== ONE || l.note.startsWith('amortised');
+      if (growing || inRec) {
         add(m.index, N, `${name} grows by one entry per iteration${inRec && !inLoop ? ' or call' : ''}`, 'medium');
         break;
       }
     }
   }
 
+  // one entry per line and growth, largest first, so the report lists each structure once
+  const seen = new Set<string>();
+  const items = found
+    .slice()
+    .sort((a, b) => cmp(b.term, a.term) || a.line - b.line)
+    .filter((f) => {
+      const key = `${f.line}:${format(f.term)}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .map((f) => ({ line: f.line, detail: f.detail, growth: format(f.term) }));
+
   if (!found.length) {
-    return { term: ONE, confidence: 'high', reason: 'No container or array that grows with the input was found; only a constant number of variables are used.' };
+    return { term: ONE, confidence: 'high', reason: 'No container or array that grows with the input was found; only a constant number of variables are used.', items };
   }
   const top = found.reduce((a, b) => (cmp(b.term, a.term) > 0 ? b : a));
   if (cmp(top.term, ONE) === 0) {
-    return { term: ONE, confidence: 'high', reason: `Only fixed-size storage was found (${top.detail}, line ${top.line}).` };
+    return { term: ONE, confidence: 'high', reason: `Only fixed-size storage was found (${top.detail}, line ${top.line}).`, items };
   }
-  return { term: top.term, confidence: top.conf, reason: `Dominated by ${top.detail} (line ${top.line}).` };
+  return { term: top.term, confidence: top.conf, reason: `Dominated by ${top.detail} (line ${top.line}).`, items };
 }

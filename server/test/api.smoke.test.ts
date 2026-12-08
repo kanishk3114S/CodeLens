@@ -48,7 +48,8 @@ test('capabilities: four languages, execution and AI honestly unconfigured, no s
   assert.equal(r.body.execution.status, 'unconfigured');
   assert.equal(r.body.ai.status, 'unconfigured');
   assert.equal(r.body.complexity.status, 'ready');
-  assert.equal(r.body.scoring.status, 'unavailable');
+  assert.equal(r.body.scoring.status, 'ready');
+  assert.match(r.body.scoring.rubricVersion, /^rubric-/);
 });
 
 test('security headers are set and the framework is not advertised', async () => {
@@ -128,4 +129,12 @@ test('unknown endpoints answer 404 in the error shape', async () => {
   const r = await call('/nope');
   assert.equal(r.status, 404);
   assert.equal(r.body.error.code, 'not_found');
+});
+
+test('the full analysis endpoints require authentication', async () => {
+  const start = await post('/analysis', { language: 'python', code: 'print(1)' });
+  assert.equal(start.status, 401);
+  assert.equal(typeof start.body.error.code, 'string');
+  const poll = await call('/analysis/00000000-0000-4000-8000-000000000000');
+  assert.equal(poll.status, 401);
 });

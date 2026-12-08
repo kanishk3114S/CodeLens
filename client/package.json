@@ -10,7 +10,8 @@
     "typecheck": "tsc -b",
     "lint": "eslint .",
     "preview": "vite preview",
-    "sync-kit": "node scripts/sync-kit.mjs"
+    "sync-kit": "node scripts/sync-kit.mjs",
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",

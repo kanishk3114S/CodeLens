@@ -20,7 +20,7 @@ export interface Capabilities {
   execution: { status: 'ready' | 'unconfigured' | 'unavailable'; limits: { cpuTimeSeconds: number; memoryKb: number } };
   ai: { status: 'ready' | 'unconfigured' };
   complexity: { status: 'ready' };
-  scoring: { status: 'unavailable'; reason: string };
+  scoring: { status: 'ready' | 'unavailable'; rubricVersion?: string; note?: string; reason?: string };
 }
 
 export type ExecutionStatus =
@@ -59,42 +59,101 @@ export interface ComplexityResult {
   observations: Array<{ message: string; line: number }>;
   evidence: Array<{ line: number; detail: string }>;
   limitations: string[];
+  /** Added in analyzer 0.2; absent on results saved earlier. */
+  bottlenecks?: Array<{ line: number; detail: string; cost: string }>;
+  spaceBreakdown?: { auxiliary: Array<{ line: number; detail: string; growth: string }>; recursionStack: string | null; inputNote: string };
+  structure?: { functions: Array<{ name: string; line: number; lines: number }>; maxLoopNesting: number };
 }
 
+type Level = 'high' | 'medium' | 'low';
+
+/** AI review, schema 2.x. Older saved reviews are upgraded to this shape by the server. */
 export interface AiReview {
   summary: string;
   alreadyEfficient: boolean;
   efficiencyVerdict: string;
-  codeQuality: Array<{
+  strengths: string[];
+  issues: Array<{
     category: 'readability' | 'maintainability' | 'implementation';
+    severity: Level;
     title: string;
-    detail: string;
-    lineStart: number | null;
-    lineEnd: number | null;
-  }>;
-  optimizations: Array<{
-    title: string;
-    priority: 'high' | 'medium' | 'low';
+    description: string;
     evidence: string;
     recommendation: string;
-    tradeoffs: string;
     lineStart: number | null;
     lineEnd: number | null;
-    confidence: 'high' | 'medium' | 'low';
+    evidenceVerified: boolean;
   }>;
   patterns: Array<{
     name: string;
     status: 'used' | 'could_apply';
-    why: string;
-    limitations: string;
-    confidence: 'high' | 'medium' | 'low';
+    evidence: string;
+    explanation: string;
+    whenApplicable: string;
+    tradeoffs: string;
+    lineStart: number | null;
+    lineEnd: number | null;
+    confidence: Level;
+    evidenceVerified: boolean;
   }>;
+  optimizations: Array<{
+    title: string;
+    kind: 'asymptotic' | 'constant_factor' | 'memory';
+    priority: Level;
+    issue: string;
+    whyItMatters: string;
+    suggestion: string;
+    tradeoffs: string;
+    exampleCode: string | null;
+    lineStart: number | null;
+    lineEnd: number | null;
+    confidence: Level;
+    evidenceVerified: boolean;
+  }>;
+  complexityDisagreement: string | null;
   nextSteps: string[];
   limitations: string[];
   schemaVersion: string;
   provider: string;
   model: string;
   generatedAt: string;
+  coverage: { lines: number; bytes: number; complete: boolean };
+}
+
+export type CategoryId = 'efficiency' | 'implementation' | 'readability' | 'maintainability';
+
+export interface ScoreReport {
+  rubricVersion: string;
+  status: 'available' | 'provisional' | 'unavailable';
+  overall: number | null;
+  categories: Array<{
+    id: CategoryId;
+    label: string;
+    weight: number;
+    score: number | null;
+    status: 'scored' | 'insufficient_evidence';
+    reason: string;
+    evidence: Array<{ impact: number; source: 'analyzer' | 'execution' | 'review' | 'metrics'; text: string; line: number | null }>;
+  }>;
+  reasons: string[];
+  method: string;
+}
+
+export type StageStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
+export type AnalysisStatus = 'queued' | 'running' | 'completed' | 'partial' | 'failed';
+export interface StageError { code: string; message: string }
+export interface Stage<T> { status: StageStatus; data: T | null; error: StageError | null }
+
+export interface AnalysisJob {
+  id: string;
+  status: AnalysisStatus;
+  language: LanguageId;
+  stages: { execution: Stage<ExecutionResult>; complexity: Stage<ComplexityResult>; ai: Stage<AiReview> };
+  score: ScoreReport | null;
+  history: { requested: boolean; status: 'not_requested' | 'pending' | 'saved' | 'failed'; sessionId: string | null; error: string | null };
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
 }
 
 export interface SessionSummary {
@@ -106,7 +165,8 @@ export interface SessionSummary {
   executionStatus: ExecutionStatus | null;
   timeComplexity: string | null;
   hasAiReview: boolean;
-  score: null;
+  analysisStatus: 'completed' | 'partial' | 'failed' | null;
+  score: { overall: number | null; status: ScoreReport['status'] } | null;
 }
 
 export interface SessionDetail {
@@ -118,7 +178,9 @@ export interface SessionDetail {
   execution: ExecutionResult | null;
   staticAnalysis: ComplexityResult | null;
   aiReview: AiReview | null;
-  score: null;
+  score: ScoreReport | null;
+  analysisStatus: 'completed' | 'partial' | 'failed' | null;
+  stageSummary: Record<'execution' | 'complexity' | 'ai', { status: StageStatus; error: StageError | null }> | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -5,6 +5,8 @@ import { executionEnabled, getExecutionProvider, LANGUAGE_IDS, LANGUAGES, LIMITS
 import { analyzeComplexity } from '../services/complexity/analyzer.js';
 import { aiEnabled, reviewCode } from '../services/ai/index.js';
 import { recordResult } from '../services/history.service.js';
+import { getAnalysis, startAnalysis } from '../services/analysis/pipeline.js';
+import { RUBRIC_VERSION } from '../services/scoring/rubric.js';
 import { validate } from '../utils/validate.js';
 import { AppError } from '../utils/errors.js';
 
@@ -37,7 +39,11 @@ export async function capabilities(_req: Request, res: Response) {
     execution: { status: executionStatus, limits: { cpuTimeSeconds: LIMITS.cpuTimeSeconds, memoryKb: LIMITS.memoryKb } },
     ai: { status: aiEnabled() ? 'ready' : 'unconfigured' },
     complexity: { status: 'ready' },
-    scoring: { status: 'unavailable', reason: 'No scoring rubric is implemented yet, so no score is shown.' },
+    scoring: {
+      status: 'ready',
+      rubricVersion: RUBRIC_VERSION,
+      note: 'Scores come from a fixed rubric over the analysis evidence. Without the AI review the score is unavailable.',
+    },
   });
 }
 
@@ -62,7 +68,26 @@ export async function aiReview(req: Request, res: Response) {
   }
   // The AI receives the server's own complexity evidence, never figures supplied by the client.
   const evidence = analyzeComplexity(input.language, input.code);
-  const review = await reviewCode(input.language, input.code, evidence);
+  const review = await reviewCode(input.language, input.code, { complexity: evidence, execution: null });
   const sessionId = input.save ? await recordResult(authUserId(req), input.sessionId, input, 'aiReview', review) : null;
   res.json({ aiReview: review, sessionId });
+}
+
+/** Starts the full pipeline. 202 with the job; the client polls GET /analysis/:id until it finishes. */
+export async function startFullAnalysis(req: Request, res: Response) {
+  const input = validate(submission, req.body);
+  if (input.sessionId !== undefined && !input.save) throw new AppError(400, 'invalid_request', 'A session can only be updated when saving is on.');
+  if (input.sessionId !== undefined && !/^[a-f0-9]{24}$/i.test(input.sessionId)) throw new AppError(400, 'invalid_id', 'That identifier is not valid.');
+  const { job, reused } = startAnalysis(authUserId(req), input);
+  res.status(reused ? 200 : 202).json({ analysis: job });
+}
+
+const JOB_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function getFullAnalysis(req: Request, res: Response) {
+  const id = String(req.params.id);
+  if (!JOB_ID.test(id)) throw new AppError(400, 'invalid_id', 'That identifier is not valid.');
+  const job = getAnalysis(authUserId(req), id);
+  if (!job) throw new AppError(404, 'not_found', 'That analysis was not found. Finished analyses are kept for 30 minutes.');
+  res.set('Cache-Control', 'no-store').json({ analysis: job });
 }
