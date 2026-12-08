@@ -146,7 +146,12 @@ export const api = {
   aiReview: (input: Submission, signal?: AbortSignal) =>
     request<{ aiReview: AiReview; sessionId: string | null }>('/analysis/ai', json(input, signal)),
   /** Starts the full pipeline; poll analysis(id) until its status is no longer queued or running. */
-  startAnalysis: (input: Submission, signal?: AbortSignal) => request<{ analysis: AnalysisJob }>('/analysis', json(input, signal)),
+  // One key per click: a retry of this same request (for example after a token refresh) gets the same job back.
+  startAnalysis: (input: Submission, signal?: AbortSignal) => {
+    const init = json(input, signal);
+    init.headers = { ...(init.headers as Record<string, string> | undefined), 'Idempotency-Key': crypto.randomUUID() };
+    return request<{ analysis: AnalysisJob }>('/analysis', init);
+  },
   analysis: (id: string, signal?: AbortSignal) =>
     request<{ analysis: AnalysisJob }>(`/analysis/${encodeURIComponent(id)}`, { signal }),
   sessions: (params: { cursor?: string | null; language?: string }, signal?: AbortSignal) => {

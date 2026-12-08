@@ -129,6 +129,7 @@ export default function Report({ data, capabilities, language, tab, onTabChange,
             hidden={tab !== t.id}
             tabIndex={0}
           >
+            {tab === t.id && <SourceNote tab={t.id} />}
             {tab === t.id && t.id === 'execution' && <ExecutionPanel slot={data.execution} capabilities={capabilities} />}
             {tab === t.id && t.id === 'complexity' && <ComplexityPanel slot={data.complexity} ai={data.ai.state === 'done' ? data.ai.data : null} />}
             {tab === t.id && t.id === 'quality' && <QualityPanel slot={data.ai} capabilities={capabilities} />}
@@ -139,6 +140,27 @@ export default function Report({ data, capabilities, language, tab, onTabChange,
         ))}
       </section>
     </Ctx.Provider>
+  );
+}
+
+/* ---------------------------------------------------------------- where each section's content comes from */
+
+const SOURCE: Record<TabId, { label: string; note: string }> = {
+  execution: { label: 'Execution evidence', note: 'Measured by the execution service on one run of your input. Nothing here is estimated.' },
+  complexity: { label: 'Static analysis', note: 'Estimated by rules that read the code. Deterministic, not a measurement, and not changed by the AI.' },
+  quality: { label: 'AI observations', note: 'Written by a model and checked against your code. It can be wrong.' },
+  patterns: { label: 'AI observations', note: 'Patterns from the model and the analyzer, each with its evidence. Check before relying on them.' },
+  optimizations: { label: 'AI observations', note: 'Suggestions from the model and the analyzer. Only grounded Big-O changes affect the score.' },
+  score: { label: 'Scoring evidence', note: 'Fixed rules applied to the evidence above. The model never sets a number.' },
+};
+
+function SourceNote({ tab }: { tab: TabId }) {
+  const s = SOURCE[tab];
+  return (
+    <p className="source-note">
+      <span className="source-note__label">{s.label}</span>
+      <span className="source-note__text">{s.note}</span>
+    </p>
   );
 }
 
@@ -218,7 +240,7 @@ function Overview({ data, language }: { data: ReportData; language: LanguageId }
 function Bound({ est }: { est: { value: string; confidence: Confidence } }) {
   return (
     <span className="bound-inline" title={CONFIDENCE_LABEL[est.confidence]}>
-      <code>{est.value}</code>
+      <code>{boundText(est)}</code>
       <span className={`conf-dot conf-dot--${est.confidence}`} aria-label={CONFIDENCE_LABEL[est.confidence]} />
     </span>
   );
@@ -231,6 +253,13 @@ function Progress({ data }: { data: ReportData }) {
     { label: 'AI review', slot: data.ai },
     { label: 'Score', slot: data.score },
   ];
+  // seconds since this analysis started showing progress (the component mounts when it starts)
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const started = Date.now();
+    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
   return (
     <ol className="progress" aria-label="Analysis progress" aria-live="polite">
       {steps.map(({ label, slot }) => (
@@ -242,6 +271,9 @@ function Progress({ data }: { data: ReportData }) {
           </span>
         </li>
       ))}
+      <li className="progress__elapsed" aria-hidden="true">
+        {elapsed}s
+      </li>
     </ol>
   );
 }
@@ -368,8 +400,11 @@ const CONFIDENCE_LABEL: Record<Confidence, string> = {
   high: 'High confidence',
   medium: 'Medium confidence',
   low: 'Low confidence',
-  inconclusive: 'Inconclusive',
+  inconclusive: 'Unknown',
 };
+
+/** An inconclusive estimate has no Big-O: it reads "Unknown", which is not the same as a failed analysis. */
+const boundText = (est: { value: string; confidence: Confidence }) => (est.confidence === 'inconclusive' ? 'Unknown' : est.value);
 
 const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
 
@@ -468,11 +503,11 @@ function ExecutionPanel({ slot, capabilities }: { slot: Slot<ExecutionResult>; c
         <dl className="meta">
           <div>
             <dt>CPU time</dt>
-            <dd>{r.timeMs === null ? 'Not reported' : `${r.timeMs} ms`}</dd>
+            <dd>{r.timeMs === null ? 'Unavailable' : `${r.timeMs} ms`}</dd>
           </div>
           <div>
             <dt>Memory</dt>
-            <dd>{r.memoryKb === null ? 'Not reported' : `${(r.memoryKb / 1024).toFixed(1)} MB`}</dd>
+            <dd>{r.memoryKb === null ? 'Unavailable' : `${(r.memoryKb / 1024).toFixed(1)} MB`}</dd>
           </div>
           <div>
             <dt>Runtime</dt>
@@ -517,8 +552,8 @@ function ComplexityPanel({ slot, ai }: { slot: Slot<ComplexityResult>; ai: AiRev
         ].map(({ label, est }) => (
           <div key={label} className="bound">
             <p className="bound__label">{label}</p>
-            <p className="bound__value">{est.value}</p>
-            <Chip tone={`conf-${est.confidence}`}>{CONFIDENCE_LABEL[est.confidence]}</Chip>
+            <p className={`bound__value${est.confidence === 'inconclusive' ? ' bound__value--unknown' : ''}`}>{boundText(est)}</p>
+            <Chip tone={`conf-${est.confidence}`}>{est.confidence === 'inconclusive' ? 'Not determinable statically' : CONFIDENCE_LABEL[est.confidence]}</Chip>
             <p className="bound__reason">{est.reason}</p>
           </div>
         ))}
@@ -644,7 +679,8 @@ function QualityPanel({ slot, capabilities }: { slot: Slot<AiReview>; capabiliti
     return <AiUnavailable slot={slot} capabilities={capabilities} idleTitle="Analyze your code to review its quality" idleBody="A model reviews readability, maintainability and implementation risks, using the complexity and run evidence. It can be wrong; check what it says." />;
   }
   const a = slot.data;
-  const issues = [...a.issues].sort((x, y) => SEVERITY_ORDER[x.severity] - SEVERITY_ORDER[y.severity]);
+  // generic advice sorts after specific findings of the same severity
+  const issues = [...a.issues].sort((x, y) => SEVERITY_ORDER[x.severity] - SEVERITY_ORDER[y.severity] || Number(Boolean(x.generic)) - Number(Boolean(y.generic)));
   return (
     <div className="stack-panel">
       <div className="block">
@@ -675,11 +711,18 @@ function QualityPanel({ slot, capabilities }: { slot: Slot<AiReview>; capabiliti
                   <Chip tone={`sev-${f.severity}`}>{f.severity}</Chip>
                   <span className="finding__title">{f.title}</span>
                   <span className="muted small">{CATEGORY_LABEL[f.category]}</span>
+                  {f.generic && <Chip tone="muted">General advice</Chip>}
                   <LineRef start={f.lineStart} end={f.lineEnd} />
                 </summary>
                 <div className="finding__body">
                   <p>{f.description}</p>
+                  {f.impact && (
+                    <p>
+                      <b>Why it matters.</b> {f.impact}
+                    </p>
+                  )}
                   <EvidenceQuote evidence={f.evidence} verified={f.evidenceVerified} />
+                  {f.generic && <p className="fine">General advice that is not tied to a specific line of your code. It is shown for reference and does not affect the score.</p>}
                   {f.recommendation && (
                     <p>
                       <b>Recommendation.</b> {f.recommendation}
@@ -759,14 +802,23 @@ function PatternsPanel({ slot, complexity, capabilities }: { slot: Slot<AiReview
               <summary className="finding__summary">
                 <span className="finding__title">{p.name}</span>
                 <Chip tone="muted">{CONFIDENCE_LABEL[p.confidence]}</Chip>
+                {p.status === 'could_apply' && p.improvesComplexity === 'yes' && <Chip tone="success">Lowers Big-O</Chip>}
+                {p.status === 'could_apply' && p.improvesComplexity === 'no' && <Chip tone="muted">Same Big-O</Chip>}
                 <LineRef start={p.lineStart} end={p.lineEnd} />
               </summary>
               <div className="finding__body">
-                <p>{p.explanation}</p>
+                <p>
+                  <b>Why it fits.</b> {p.explanation}
+                </p>
                 <EvidenceQuote evidence={p.evidence} verified={p.evidenceVerified} />
+                {p.supportingProperty && (
+                  <p>
+                    <b>Relies on.</b> {p.supportingProperty}
+                  </p>
+                )}
                 {p.whenApplicable && (
                   <p>
-                    <b>{p.status === 'used' ? 'Why it fits.' : 'When it applies.'}</b> {p.whenApplicable}
+                    <b>{p.status === 'used' ? 'Valid when.' : 'Conditions.'}</b> {p.whenApplicable}
                   </p>
                 )}
                 {p.tradeoffs && (
@@ -859,8 +911,14 @@ function OptimizationsPanel({ data, capabilities }: { data: ReportData; capabili
                       </div>
                     )}
                   </dl>
+                  {o.evidence ? <EvidenceQuote evidence={o.evidence} verified={o.evidenceVerified} /> : null}
                   {o.exampleCode && <Excerpt code={o.exampleCode} caption="Sketch of the change. Not applied to your code." />}
-                  <p className="fine">{CONFIDENCE_LABEL[o.confidence]}</p>
+                  <p className="fine">
+                    {CONFIDENCE_LABEL[o.confidence]}.{' '}
+                    {o.kind === 'asymptotic' && o.confidence !== 'low' && (o.evidenceVerified || o.lineStart !== null)
+                      ? 'Counted in the efficiency score.'
+                      : 'Shown for reference; it does not affect the score.'}
+                  </p>
                 </div>
               </details>
             ))}
@@ -969,7 +1027,7 @@ function toMarkdown(data: ReportData, language: LanguageId): string {
   }
   if (data.complexity.state === 'done') {
     const c = data.complexity.data;
-    out.push(`**Time:** ${c.timeComplexity.value} (${c.timeComplexity.confidence}) · **Space:** ${c.spaceComplexity.value} (${c.spaceComplexity.confidence})`);
+    out.push(`**Time:** ${boundText(c.timeComplexity)} (${c.timeComplexity.confidence === 'inconclusive' ? 'unknown' : `${c.timeComplexity.confidence} confidence`}) · **Space:** ${boundText(c.spaceComplexity)} (${c.spaceComplexity.confidence === 'inconclusive' ? 'unknown' : `${c.spaceComplexity.confidence} confidence`})`);
   }
   const lines = (a: number | null, b: number | null) => (a ? ` (line${b && b !== a ? `s ${a}–${b}` : ` ${a}`})` : '');
   if (data.ai.state === 'done') {

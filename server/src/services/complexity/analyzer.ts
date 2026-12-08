@@ -8,7 +8,7 @@ import { cmp, format, LOG, max, mul, N, NLOGN, ONE, SQRT, type Term } from './te
  * The module boundary (analyzeComplexity) is where an AST-based analyzer can replace these rules later.
  */
 
-export const ANALYZER_VERSION = 'rules-0.2.0';
+export const ANALYZER_VERSION = 'rules-0.3.0';
 
 export type Confidence = 'high' | 'medium' | 'low' | 'inconclusive';
 export interface Estimate {
@@ -434,13 +434,15 @@ function findCallCosts(text: string, language: string, family: Family): CallCost
       return a.trim() !== '' && splitTop(a, ',').filter((p) => !/^\s*(key|default|start)\s*=/.test(p)).length === 1;
     });
     scan(/\w\[[^\]\n]*:[^\]\n]*\]/g, N, 'slicing copies part of the sequence', true);
+    scan(/\.(copy|reverse)\s*\(\s*\)|\bcopy\.(?:deep)?copy\s*\(/g, N, 'copying or reversing a whole collection', true);
   } else if (language === 'javascript') {
     scan(/\.(indexOf|lastIndexOf|includes)\s*\(/g, N, 'a linear search of an array or string', true);
     scan(/\.(shift|unshift|splice)\s*\(/g, N, 'shifting elements at the front or middle of an array', true);
     scan(/\.(slice|concat)\s*\(|\[\s*\.\.\.\w+/g, N, 'copying an array', true);
+    scan(/\bnew\s+(?:Set|Map)\s*\(\s*[A-Za-z_$[]|\bstructuredClone\s*\(|\.reverse\s*\(\s*\)/g, N, 'building or reversing a whole collection', true);
   } else if (language === 'java') {
     scan(/\.(indexOf|lastIndexOf)\s*\(|\.remove\s*\(\s*0\s*\)|\.add\s*\(\s*0\s*,/g, N, 'a linear search or shift in a list', true);
-    scan(/\.(substring|toCharArray)\s*\(|\bArrays\.copyOf(Range)?\s*\(/g, N, 'copying a string or array', true);
+    scan(/\.(substring|toCharArray)\s*\(|\bArrays\.copyOf(Range)?\s*\(|\.clone\s*\(\s*\)/g, N, 'copying a string or array', true);
   } else {
     scan(/\b(?:std::)?(find|count|accumulate|max_element|min_element|reverse)\s*\(\s*\w+\.begin/g, N, 'a full pass over a range', true);
     scan(/\.substr\s*\(/g, N, 'copying part of a string', true);
@@ -636,8 +638,27 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
       const l = innermostLoop(c.pos);
       return l !== null && l.start >= f.bodyStart && l.start < f.bodyEnd;
     });
-    const k = calls.length;
-    evidence.push({ line: f.line, detail: `${f.name} calls itself ${k === 1 ? 'once' : `${k} times`} in its body` });
+    // Calls on mutually exclusive paths (each one is the whole of its own return statement, or
+    // sits in an else branch) run at most once per invocation: binary search recursing left or
+    // right is one call, not two.
+    const exclusive =
+      calls.length > 1 &&
+      calls.every((c) => {
+        const before = text.slice(Math.max(f.bodyStart, c.pos - 120), c.pos);
+        const end = text.indexOf(family === 'python' ? '\n' : ';', c.pos);
+        const stmt = text.slice(c.pos, end === -1 ? f.bodyEnd : end);
+        // the call must be the whole statement, not part of an expression with another call
+        const whole = /^[\w$.]+\s*\(.*\)\s*$/s.test(stmt.trim()) && calls.filter((o) => o.pos > c.pos && o.pos < c.pos + stmt.length).length === 0;
+        if (!whole) return false;
+        return (
+          /\breturn\s+$/.test(before) ||
+          /\belse\s*(?:\{\s*)?$|\belse\s*:\s*$/.test(before) ||
+          /\bif\s*\([^;{}]*\)\s*\{?\s*$|\b(?:if|elif)\b[^\n:]*:\s*$/.test(before)
+        );
+      });
+    const k = exclusive ? 1 : calls.length;
+    if (exclusive) evidence.push({ line: f.line, detail: `${f.name}'s ${calls.length} recursive calls are on separate branches, so at most one runs per call` });
+    evidence.push({ line: f.line, detail: `${f.name} calls itself ${calls.length === 1 ? 'once' : `${calls.length} times`} in its body` });
     patterns.add('Recursion', `${f.name} calls itself.`, f.line);
 
     if (nestedSelf) {
@@ -749,14 +770,61 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
     return total;
   }
 
+  // Which functions actually run. Entry points are main, functions referenced from top-level
+  // code, or (for a snippet with neither, such as a LeetCode-style class) every function no other
+  // function refers to. A function only counts if an entry point can reach it. Any mention of its
+  // name counts as a reference, so callbacks (arr.map(helper)) and method calls (obj.solve()) are
+  // followed too.
+  // Who mentions each function: one pass over every identifier in the code.
+  const mentionedIn = new Map<Fn, Set<Fn | null>>(fns.map((f) => [f, new Set<Fn | null>()]));
+  const byName = new Map<string, Fn[]>();
+  for (const f of fns) byName.set(f.name, [...(byName.get(f.name) ?? []), f]);
+  for (const r of text.matchAll(/[A-Za-z_$][\w$]*/g)) {
+    const targets = byName.get(r[0]);
+    if (!targets) continue;
+    const at = r.index ?? 0;
+    const owner = fnOf(at);
+    for (const to of targets) {
+      if (at >= to.start && at < to.bodyStart) continue; // its own definition
+      mentionedIn.get(to)!.add(owner);
+    }
+  }
+  const refersTo = (from: Fn | null, to: Fn): boolean => mentionedIn.get(to)!.has(from);
+  const referencedByOther = new Set<Fn>();
+  for (const f of fns) for (const g of fns) if (f !== g && refersTo(g, f)) referencedByOther.add(f);
+  const entries = fns.filter((f) => /^main$/i.test(f.name) || refersTo(null, f));
+  const roots = entries.length ? entries : fns.filter((f) => !referencedByOther.has(f));
+  const reachable = new Set<Fn>();
+  const queue = roots.length ? [...roots] : [...fns]; // a cycle with no way in: count everything
+  while (queue.length) {
+    const f = queue.pop()!;
+    if (reachable.has(f)) continue;
+    reachable.add(f);
+    for (const g of fns) if (g !== f && !reachable.has(g) && refersTo(f, g)) queue.push(g);
+  }
+  const unreachable = fns.filter((f) => !reachable.has(f));
+  if (unreachable.length) {
+    const one = unreachable.length === 1;
+    limitations.push(
+      `${unreachable.map((f) => f.name).join(', ')} ${one ? 'is' : 'are'} never called from the program's entry point, so ${one ? 'its' : 'their'} cost is not counted.`,
+    );
+  }
+
   let time: Term | null = regionCost(0, text.length, null);
   for (const f of fns) {
+    if (!reachable.has(f)) continue;
     const c = costOfFn(f);
     time = c === null || time === null ? null : max(time, c);
   }
 
+  const runsAt = (pos: number) => {
+    const owner = fnOf(pos);
+    return !owner || reachable.has(owner);
+  };
+
   // Evidence and confidence from the loops that matter
   for (const loop of loops) {
+    if (!runsAt(loop.start)) continue;
     if (loop.factor !== ONE || loop.note.startsWith('amortised')) {
       const depth = (() => {
         let d = 0;
@@ -771,6 +839,7 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
     }
   }
   for (const c of callCosts) {
+    if (!runsAt(c.pos)) continue;
     const l = innermostLoop(c.pos);
     const line = lineOf(text, c.pos);
     if (c.detail === 'sorting') {
@@ -795,6 +864,7 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
 
   // Recursion confidence and stack depth
   for (const [f, rec] of recursion) {
+    if (!reachable.has(f)) continue;
     lowerTo(rec.conf, rec.note);
     if (cmp(rec.stack, stackTerm) > 0) {
       stackTerm = rec.stack;
@@ -861,7 +931,7 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
   // recursion when it is what sets the bound. Costs are per call of the enclosing function.
   const bottlenecks: ComplexityResult['bottlenecks'] = [];
   if (!unsupported.length) {
-    const outer = loops.filter((l) => !l.parent || fnOf(l.parent.start) !== fnOf(l.start));
+    const outer = loops.filter((l) => runsAt(l.start) && (!l.parent || fnOf(l.parent.start) !== fnOf(l.start)));
     const costed = outer.map((l) => ({ l, cost: loopCost(l, fnOf(l.start)) })).filter((x): x is { l: Loop; cost: Term } => x.cost !== null);
     const top = costed.reduce<Term>((m, x) => (cmp(x.cost, m) > 0 ? x.cost : m), ONE);
     if (cmp(top, ONE) > 0) {
@@ -984,6 +1054,20 @@ function analyzeSpace(
     }
     const copies = /\bsorted\s*\(|\blist\s*\(\s*\w|\w\[[^\]\n]*:[^\]\n]*\]/g;
     while ((m = copies.exec(text))) add(m.index, N, 'a copy of a sequence', 'medium');
+  }
+
+  // Copies of a whole collection: O(n) extra memory even though no size is written down
+  const copyRe =
+    language === 'cpp'
+      ? /\b(?:std::)?(?:vector|string|deque|list|set|unordered_set|map|unordered_map|multiset)\s*(?:<(?:[^<>;]|<(?:[^<>;]|<[^<>;]*>)*>)*>)?\s+(\w+)\s*=\s*([A-Za-z_]\w*)\s*;/g
+      : language === 'java'
+        ? /\.clone\s*\(\s*\)|\bArrays\.copyOf(?:Range)?\s*\(|\bnew\s+(?:ArrayList|LinkedList|HashSet|HashMap|TreeSet|TreeMap|ArrayDeque)\s*<[^<>;]*>\s*\(\s*[A-Za-z_]\w*\s*\)/g
+        : language === 'javascript'
+          ? /\bstructuredClone\s*\(|\bJSON\.parse\s*\(\s*JSON\.stringify\s*\(|\bObject\.assign\s*\(\s*\[\s*\]|\bnew\s+(?:Set|Map)\s*\(\s*[A-Za-z_$[]/g
+          : /\.copy\s*\(\s*\)|\bcopy\.(?:deep)?copy\s*\(/g;
+  while ((m = copyRe.exec(text))) {
+    if (language === 'cpp' && (isLiteral(m[2]) || /^(true|false|nullptr|NULL)$/.test(m[2]))) continue;
+    add(m.index, N, language === 'cpp' ? `${m[1]} is a full copy of ${m[2]}` : 'a full copy of a collection', 'medium');
   }
 
   // Containers declared empty that grow inside a loop or a recursive function

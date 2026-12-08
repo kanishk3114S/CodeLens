@@ -135,6 +135,9 @@ code { font-family: var(--font-mono); font-size: 0.92em; padding: 1px 4px; borde
 .report__tab:focus-visible { outline-offset: -4px; }
 .report__panel { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--s-5); }
 .report__panel:focus-visible { outline-offset: -2px; }
+.source-note { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-3); margin: 0 0 var(--s-4); padding-bottom: var(--s-3); border-bottom: 1px solid var(--border); font-size: var(--t-label); line-height: 1.5; }
+.source-note__label { font-weight: 600; color: var(--text-primary); letter-spacing: 0.01em; }
+.source-note__text { color: var(--text-secondary); }
 @media (max-width: 1023px) { .report__panel { min-height: 320px; } }
 
 .chip { display: inline-flex; align-items: center; height: 24px; padding: 0 var(--s-2); border-radius: var(--r-sm); font: 500 12px/1 var(--font-text); white-space: nowrap;
@@ -172,6 +175,7 @@ code { font-family: var(--font-mono); font-size: 0.92em; padding: 1px 4px; borde
 .bound { display: grid; align-content: start; justify-items: start; gap: var(--s-2); padding: var(--s-4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--background); }
 .bound__label { font-size: var(--t-label); color: var(--text-secondary); font-weight: 500; }
 .bound__value { font: 500 28px/1.1 var(--font-mono); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.bound__value--unknown { color: var(--text-muted); font-family: var(--font-display); font-weight: 500; }
 .bound__reason { font-size: var(--t-small); color: var(--text-secondary); }
 
 .block { display: grid; gap: var(--s-3); }
@@ -253,6 +257,7 @@ code { font-family: var(--font-mono); font-size: 0.92em; padding: 1px 4px; borde
 .progress__step--done .progress__dot { background: var(--success); box-shadow: none; }
 .progress__step--error .progress__dot { background: var(--danger); box-shadow: none; }
 .progress__step--skipped .progress__dot { background: var(--text-muted); box-shadow: none; opacity: .6; }
+.progress__elapsed { margin-left: auto; font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text-muted); }
 @keyframes cl-pulse { 50% { opacity: .35; } }
 
 /* ---------------------------------------------------------------- report: head, tabs, actions */

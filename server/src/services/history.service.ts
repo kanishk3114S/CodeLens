@@ -28,7 +28,7 @@ export async function recordResult(
   const update = { language: input.language, sourceCode: input.code, stdin: input.stdin, [field]: value, score: null, analysisStatus: null, stageSummary: null };
   if (sessionId) {
     assertObjectId(sessionId);
-    const doc = await AnalysisHistory.findOneAndUpdate({ _id: sessionId, userId }, { $set: update }, { new: true }).select('_id');
+    const doc = await AnalysisHistory.findOneAndUpdate({ _id: sessionId, userId }, { $set: update }, { returnDocument: 'after' }).select('_id');
     if (!doc) throw notFound('That saved session was not found.');
     return doc.id as string;
   }
@@ -59,7 +59,7 @@ export async function saveAnalysis(
   const update = { language: input.language, sourceCode: input.code, stdin: input.stdin, ...record };
   if (sessionId) {
     assertObjectId(sessionId);
-    const doc = await AnalysisHistory.findOneAndUpdate({ _id: sessionId, userId }, { $set: update }, { new: true }).select('_id');
+    const doc = await AnalysisHistory.findOneAndUpdate({ _id: sessionId, userId }, { $set: update }, { returnDocument: 'after' }).select('_id');
     if (!doc) throw notFound('That saved session was not found.');
     return doc.id as string;
   }

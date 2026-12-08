@@ -32,7 +32,7 @@ test('a valid reply is returned with provenance and full coverage', async () => 
   setAiClientForTests(client);
   const r = await reviewCode('python', CODE, ctx());
   assert.equal(calls.length, 1);
-  assert.equal(r.schemaVersion, '2.0');
+  assert.equal(r.schemaVersion, '2.1');
   assert.equal(r.model, 'fake-model');
   assert.deepEqual(r.coverage, { lines: 7, bytes: Buffer.byteLength(CODE), complete: true });
 });
@@ -95,7 +95,7 @@ test('fields the schema does not define (such as a score or Big-O) are dropped',
 });
 
 test('line validation: out-of-range lines dropped, reversed ranges fixed, quotes located and verified', () => {
-  const base = { category: 'readability' as const, severity: 'low' as const, title: 't', description: 'd', recommendation: 'r' };
+  const base = { category: 'readability' as const, severity: 'low' as const, title: 't', description: 'd', impact: 'i', recommendation: 'r' };
   const out = checkAgainstSource(
     reviewOutput({
       issues: [

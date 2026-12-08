@@ -5,6 +5,7 @@ import { executionEnabled, getExecutionProvider, type ExecutionResult, type Lang
 import { saveAnalysis } from '../history.service.js';
 import { computeScore, type ScoreReport } from '../scoring/rubric.js';
 import { AppError } from '../../utils/errors.js';
+import { log } from '../../utils/logger.js';
 
 /**
  * The analysis pipeline behind "Analyze": execution and static analysis run concurrently, the AI
@@ -40,6 +41,10 @@ export interface AnalysisInput {
 interface Job {
   id: string;
   userId: string;
+  /** The request that started the job, for correlating logs. */
+  requestId: string | undefined;
+  /** The client's Idempotency-Key, when it sent one. */
+  idempotencyKey: string | null;
   fingerprint: string;
   status: AnalysisStatus;
   language: LanguageId;
@@ -83,11 +88,32 @@ function fingerprint(userId: string, input: AnalysisInput): string {
  * Starts an analysis, or returns the one already running for exactly the same submission (a double
  * click or a retried request), so the same code is never executed or reviewed twice at once.
  */
-export function startAnalysis(userId: string, input: AnalysisInput): { job: PublicAnalysis; reused: boolean } {
+export function startAnalysis(
+  userId: string,
+  input: AnalysisInput,
+  opts: { requestId?: string; idempotencyKey?: string } = {},
+): { job: PublicAnalysis; reused: boolean } {
   purge();
+  const { requestId } = opts;
+  const idempotencyKey = opts.idempotencyKey ?? null;
   const fp = fingerprint(userId, input);
+  // A retried request with the same Idempotency-Key gets the original job back, finished or not, for
+  // as long as the job is remembered; the same key with a different submission is a client bug.
+  if (idempotencyKey) {
+    for (const j of jobs.values()) {
+      if (j.userId !== userId || j.idempotencyKey !== idempotencyKey) continue;
+      if (j.fingerprint !== fp) {
+        throw new AppError(422, 'idempotency_key_reused', 'This Idempotency-Key was already used for a different submission.');
+      }
+      log.info('analysis reused', { requestId, analysisId: j.id, userId, reused: true });
+      return { job: toPublic(j), reused: true };
+    }
+  }
   for (const j of jobs.values()) {
-    if (j.userId === userId && j.fingerprint === fp && isActive(j)) return { job: toPublic(j), reused: true };
+    if (j.userId === userId && j.fingerprint === fp && isActive(j)) {
+      log.info('analysis reused', { requestId, analysisId: j.id, userId, reused: true });
+      return { job: toPublic(j), reused: true };
+    }
   }
   const active = [...jobs.values()].filter((j) => j.userId === userId && isActive(j)).length;
   if (active >= MAX_ACTIVE_PER_USER) {
@@ -99,6 +125,8 @@ export function startAnalysis(userId: string, input: AnalysisInput): { job: Publ
   const job: Job = {
     id: randomUUID(),
     userId,
+    requestId,
+    idempotencyKey,
     fingerprint: fp,
     status: 'queued',
     language: input.language,
@@ -111,6 +139,7 @@ export function startAnalysis(userId: string, input: AnalysisInput): { job: Publ
     finishedAt: null,
   };
   jobs.set(job.id, job);
+  log.info('analysis started', { requestId, analysisId: job.id, userId, language: input.language });
   void run(job);
   return { job: toPublic(job), reused: false };
 }
@@ -145,9 +174,9 @@ function toPublic(j: Job) {
   };
 }
 
-const errorOf = (err: unknown): { code: string; message: string } => {
+const errorOf = (err: unknown, j?: Job, stage?: string): { code: string; message: string } => {
   if (err instanceof AppError) return { code: err.code, message: err.message };
-  console.error('Analysis stage failed:', err instanceof Error ? err.stack : err);
+  log.error('analysis stage crashed', { requestId: j?.requestId, analysisId: j?.id, userId: j?.userId, stage, category: 'internal_error', error: err });
   return { code: 'internal_error', message: 'This part of the analysis failed on our side. The rest of the report is unaffected.' };
 };
 
@@ -155,10 +184,19 @@ function touch(j: Job) {
   j.updatedAt = Date.now();
 }
 
+/** One log line per finished stage: its outcome, how long it took, and the failure category if any. */
+function logStage(j: Job, stage: string, s: Stage<unknown>, startedAt: number) {
+  const fields = { requestId: j.requestId, analysisId: j.id, userId: j.userId, stage, status: s.status, durationMs: Date.now() - startedAt, category: s.error?.code };
+  if (s.status === 'failed') log.warn('analysis stage', fields);
+  else log.info('analysis stage', fields);
+}
+
 async function runExecution(j: Job, input: AnalysisInput) {
   const stage = j.stages.execution;
+  const started = Date.now();
   if (!executionEnabled()) {
     Object.assign(stage, { status: 'skipped', error: { code: 'execution_unconfigured', message: 'Code execution is not configured on this server, so the code was not run.' } });
+    logStage(j, 'execution', stage, started);
     return touch(j);
   }
   stage.status = 'running';
@@ -167,36 +205,42 @@ async function runExecution(j: Job, input: AnalysisInput) {
     stage.data = await getExecutionProvider().run(input);
     stage.status = 'completed';
   } catch (err) {
-    const e = errorOf(err);
+    const e = errorOf(err, j, 'execution');
     stage.error = e;
     // a language the provider does not offer is not a failure of the run, just a run that cannot happen
     stage.status = e.code === 'language_unavailable' ? 'skipped' : 'failed';
   }
+  logStage(j, 'execution', stage, started);
   touch(j);
 }
 
 function runComplexity(j: Job, input: AnalysisInput) {
   const stage = j.stages.complexity;
+  const started = Date.now();
   stage.status = 'running';
   try {
     stage.data = analyzeComplexity(input.language, input.code);
     stage.status = 'completed';
   } catch (err) {
-    stage.error = errorOf(err);
+    stage.error = errorOf(err, j, 'complexity');
     stage.status = 'failed';
   }
+  logStage(j, 'complexity', stage, started);
   touch(j);
 }
 
 async function runAi(j: Job, input: AnalysisInput) {
   const stage = j.stages.ai;
+  const started = Date.now();
   if (!aiEnabled()) {
     Object.assign(stage, { status: 'skipped', error: { code: 'ai_unconfigured', message: 'AI review is not configured on this server.' } });
+    logStage(j, 'ai', stage, started);
     return touch(j);
   }
   const complexity = j.stages.complexity.data;
   if (!complexity) {
     Object.assign(stage, { status: 'skipped', error: { code: 'ai_needs_analysis', message: 'The AI review needs the complexity analysis as evidence, and that failed.' } });
+    logStage(j, 'ai', stage, started);
     return touch(j);
   }
   stage.status = 'running';
@@ -205,9 +249,10 @@ async function runAi(j: Job, input: AnalysisInput) {
     stage.data = await reviewCode(input.language, input.code, { complexity, execution: j.stages.execution.data });
     stage.status = 'completed';
   } catch (err) {
-    stage.error = errorOf(err);
+    stage.error = errorOf(err, j, 'ai');
     stage.status = 'failed';
   }
+  logStage(j, 'ai', stage, started);
   touch(j);
 }
 
@@ -238,7 +283,7 @@ async function run(j: Job) {
         ai: j.stages.ai.data,
       });
     } catch (err) {
-      console.error('Scoring failed:', err instanceof Error ? err.stack : err);
+      log.error('scoring crashed', { requestId: j.requestId, analysisId: j.id, userId: j.userId, stage: 'score', category: 'internal_error', error: err });
       j.score = null;
     }
     const outcome = overallStatus(j.stages);
@@ -259,7 +304,8 @@ async function run(j: Job) {
         });
         j.history.status = 'saved';
       } catch (err) {
-        const e = errorOf(err);
+        const e = errorOf(err, j, 'history');
+        log.warn('analysis not saved', { requestId: j.requestId, analysisId: j.id, userId: j.userId, stage: 'history', category: e.code });
         j.history.status = 'failed';
         j.history.error =
           e.code === 'not_found'
@@ -270,11 +316,12 @@ async function run(j: Job) {
     j.status = outcome;
   } catch (err) {
     // nothing above should throw, but a job must never be left running forever
-    console.error('Analysis pipeline crashed:', err instanceof Error ? err.stack : err);
+    log.error('analysis pipeline crashed', { requestId: j.requestId, analysisId: j.id, userId: j.userId, category: 'internal_error', error: err });
     j.status = overallStatus(j.stages);
   } finally {
     j.input = null; // the source code is not kept once the job is done
     j.finishedAt = Date.now();
     touch(j);
+    log.info('analysis finished', { requestId: j.requestId, analysisId: j.id, userId: j.userId, status: j.status, durationMs: j.finishedAt - j.createdAt });
   }
 }

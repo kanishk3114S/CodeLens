@@ -21,10 +21,29 @@ interface LegacyReview {
   generatedAt?: string;
 }
 
+/**
+ * Schema 2.0 reviews lack the 2.1 fields (issue impact and generic flag, pattern supportingProperty
+ * and improvesComplexity, optimization evidence). They are filled with empty or neutral values, never
+ * invented content: an unknown improvement is "no", so nothing claims a Big-O gain it never stated.
+ */
+function fillCurrentFields(r: AiReview): AiReview {
+  return {
+    ...r,
+    strengths: r.strengths ?? [],
+    issues: (r.issues ?? []).map((i) => ({ ...i, impact: i.impact ?? '', generic: i.generic ?? false })),
+    patterns: (r.patterns ?? []).map((p) => ({
+      ...p,
+      supportingProperty: p.supportingProperty ?? '',
+      improvesComplexity: p.improvesComplexity ?? (p.status === 'used' ? 'not_applicable' : 'no'),
+    })),
+    optimizations: (r.optimizations ?? []).map((o) => ({ ...o, evidence: o.evidence ?? '' })),
+  };
+}
+
 export function upgradeStoredReview(raw: unknown): AiReview | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as LegacyReview & Partial<AiReview>;
-  if (r.schemaVersion && r.schemaVersion.startsWith('2.')) return r as AiReview;
+  if (r.schemaVersion && r.schemaVersion.startsWith('2.')) return fillCurrentFields(r as AiReview);
   return {
     summary: r.summary ?? '',
     alreadyEfficient: Boolean(r.alreadyEfficient),
@@ -36,16 +55,20 @@ export function upgradeStoredReview(raw: unknown): AiReview | null {
       title: f.title,
       description: f.detail,
       evidence: '',
+      impact: '',
       recommendation: '',
       lineStart: f.lineStart,
       lineEnd: f.lineEnd,
       evidenceVerified: false,
+      generic: false,
     })),
     patterns: (r.patterns ?? []).map((p) => ({
       name: p.name,
       status: p.status,
       evidence: '',
       explanation: p.why,
+      supportingProperty: '',
+      improvesComplexity: p.status === 'used' ? ('not_applicable' as const) : ('no' as const),
       whenApplicable: '',
       tradeoffs: p.limitations,
       lineStart: null,
@@ -59,6 +82,7 @@ export function upgradeStoredReview(raw: unknown): AiReview | null {
       kind: 'constant_factor' as const,
       priority: o.priority,
       issue: o.evidence,
+      evidence: '',
       whyItMatters: '',
       suggestion: o.recommendation,
       tradeoffs: o.tradeoffs,

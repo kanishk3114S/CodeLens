@@ -78,7 +78,11 @@ export async function startFullAnalysis(req: Request, res: Response) {
   const input = validate(submission, req.body);
   if (input.sessionId !== undefined && !input.save) throw new AppError(400, 'invalid_request', 'A session can only be updated when saving is on.');
   if (input.sessionId !== undefined && !/^[a-f0-9]{24}$/i.test(input.sessionId)) throw new AppError(400, 'invalid_id', 'That identifier is not valid.');
-  const { job, reused } = startAnalysis(authUserId(req), input);
+  const key = req.get('idempotency-key');
+  if (key !== undefined && !/^[A-Za-z0-9_-]{8,128}$/.test(key)) {
+    throw new AppError(400, 'invalid_idempotency_key', 'Idempotency-Key must be 8 to 128 letters, digits, dashes or underscores.');
+  }
+  const { job, reused } = startAnalysis(authUserId(req), input, { requestId: req.requestId, idempotencyKey: key });
   res.status(reused ? 200 : 202).json({ analysis: job });
 }
 

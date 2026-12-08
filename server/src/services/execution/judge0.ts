@@ -28,8 +28,17 @@ export class Judge0Provider implements ExecutionProvider {
   private readonly base: string;
   private languageCache: { at: number; ids: Set<number> } | null = null;
 
-  constructor(baseUrl: string, private readonly apiKey?: string) {
+  private readonly pollIntervalMs: number;
+  private readonly maxPolls: number;
+
+  constructor(
+    baseUrl: string,
+    private readonly apiKey?: string,
+    opts: { pollIntervalMs?: number; maxPolls?: number } = {},
+  ) {
     this.base = baseUrl.replace(/\/+$/, '');
+    this.pollIntervalMs = opts.pollIntervalMs ?? 1000;
+    this.maxPolls = opts.maxPolls ?? 20;
   }
 
   private headers(): Record<string, string> {
@@ -50,7 +59,10 @@ export class Judge0Provider implements ExecutionProvider {
     let res: Response;
     try {
       res = await fetch(`${this.base}${path}`, { ...init, headers: this.headers(), signal: AbortSignal.timeout(timeoutMs) });
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+        throw unavailable('The execution service did not respond in time. Please try again.');
+      }
       throw unavailable();
     }
     if (res.status === 401 || res.status === 403) {
@@ -100,9 +112,10 @@ export class Judge0Provider implements ExecutionProvider {
     });
     let sub = (await this.request('/submissions?base64_encoded=true&wait=true', { method: 'POST', body }, 30_000)) as Judge0Submission;
 
-    // Instances that do not allow wait=true answer with a token: poll it for up to ~20 s.
-    for (let i = 0; (!sub.status || sub.status.id <= 2) && sub.token && i < 20; i++) {
-      await new Promise((r) => setTimeout(r, 1000));
+    if (!sub || typeof sub !== 'object') throw unavailable();
+    // Instances that do not allow wait=true answer with a token: poll it (about 20 s by default).
+    for (let i = 0; (!sub.status || sub.status.id <= 2) && sub.token && i < this.maxPolls; i++) {
+      await new Promise((r) => setTimeout(r, this.pollIntervalMs));
       sub = (await this.request(`/submissions/${encodeURIComponent(sub.token)}?base64_encoded=true`, { method: 'GET' })) as Judge0Submission;
     }
     if (!sub.status || sub.status.id <= 2) throw unavailable('The execution service did not finish this run in time.');

@@ -61,6 +61,9 @@
 .cl-rows dd { @apply m-0 font-medium text-ink text-right; font-variant-numeric: tabular-nums; }
 
 /* ---------------------------------------------------------------- hero collage */
+/* the words sit centred on the picture's height in the two-column layout (layout.css starts them at
+   the top); stacked on narrow screens, they simply come first */
+.hero--collage .hero__grid > .hero__text { align-self: center; }
 /* the window: as tall as the frame below its inset, its chip and hint kept clear of the cut edge */
 .hero__art > .cl-win { min-height: calc(100% - var(--s-8) + 40px); }
 /* a narrower number gutter, and 12px code on a phone, so every line fits the window whole */

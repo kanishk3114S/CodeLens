@@ -116,3 +116,66 @@ test('rejected credentials are reported as a provider problem, not a coding erro
   fakeJudge0({}, { status: 401 });
   await assert.rejects(run(), (e: unknown) => e instanceof AppError && e.code === 'execution_auth_failed');
 });
+
+// ---------------------------------------------------------------- Phase 3: reliability
+
+const fast = (code = 'print(1)', stdin = '') =>
+  new Judge0Provider('http://judge0.test', undefined, { pollIntervalMs: 1, maxPolls: 3 }).run({ language: 'python', code, stdin });
+
+test('stdin is sent base64-encoded, exactly as given', async () => {
+  const seen = fakeJudge0({ status: { id: 3, description: 'Accepted' }, stdout: b64('3\n') });
+  await run('print(input())', '1 2\nÅ\n');
+  const sub = seen.find((s) => s.url.includes('/submissions'))!;
+  assert.equal(Buffer.from(String(sub.body!.stdin), 'base64').toString('utf8'), '1 2\nÅ\n');
+});
+
+test('a run the provider never finishes is a 503 after the polling budget, not a fake result', async () => {
+  const seen = fakeJudge0({ token: 'abc', status: { id: 2, description: 'Processing' } });
+  await assert.rejects(fast(), (e: unknown) => e instanceof AppError && e.status === 503 && /in time/.test(e.message));
+  assert.equal(seen.filter((s) => s.url.includes('/submissions/abc')).length, 3);
+});
+
+test('a 429 from the provider is reported as rate limiting', async () => {
+  fakeJudge0({}, { status: 429 });
+  await assert.rejects(run(), (e: unknown) => e instanceof AppError && e.status === 503 && /rate-limiting/.test(e.message));
+});
+
+test('a provider that times out the HTTP request is reported as not responding in time', async () => {
+  globalThis.fetch = (async () => {
+    throw new DOMException('The operation timed out.', 'TimeoutError');
+  }) as typeof fetch;
+  await assert.rejects(run(), (e: unknown) => e instanceof AppError && e.status === 503 && /in time/.test(e.message));
+});
+
+test('a 5xx or a malformed body is execution_unavailable', async () => {
+  fakeJudge0({}, { status: 500 });
+  await assert.rejects(run(), (e: unknown) => e instanceof AppError && e.code === 'execution_unavailable');
+  globalThis.fetch = (async () => new Response('<html>oops</html>', { status: 200 })) as typeof fetch;
+  await assert.rejects(run(), (e: unknown) => e instanceof AppError && e.code === 'execution_unavailable');
+});
+
+test('a 422 (submission rejected) is a provider rejection', async () => {
+  fakeJudge0({}, { status: 422 });
+  await assert.rejects(run(), (e: unknown) => e instanceof AppError && e.code === 'execution_rejected');
+});
+
+test('missing time and memory are null (unavailable), never zero', async () => {
+  fakeJudge0({ status: { id: 3, description: 'Accepted' }, stdout: b64('x') });
+  const r = await run();
+  assert.equal(r.timeMs, null);
+  assert.equal(r.memoryKb, null);
+});
+
+test('a Judge0 internal error is internal_error with its message, not a user runtime error', async () => {
+  fakeJudge0({ status: { id: 13, description: 'Internal Error' }, message: b64('box failed') });
+  const r = await run();
+  assert.equal(r.status, 'internal_error');
+  assert.match(r.stderr, /box failed/);
+});
+
+test('the response for a large output is capped at the limit on a UTF-8 boundary', async () => {
+  fakeJudge0({ status: { id: 3, description: 'Accepted' }, stdout: b64('é'.repeat(40_000)) });
+  const r = await run();
+  assert.equal(r.truncated, true);
+  assert.ok(Buffer.byteLength(r.stdout) <= 64 * 1024);
+});

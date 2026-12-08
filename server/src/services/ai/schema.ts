@@ -22,6 +22,8 @@ export const aiReviewOutput = z.object({
       description: z.string(),
       /** A short excerpt copied verbatim from the program, or an empty string for a general observation. */
       evidence: z.string(),
+      /** Why it matters: the concrete consequence in this program (a wrong result, a crash, a reader misled). */
+      impact: z.string(),
       recommendation: z.string(),
       ...lines,
     }),
@@ -31,7 +33,12 @@ export const aiReviewOutput = z.object({
       name: z.string(),
       status: z.enum(['used', 'could_apply']),
       evidence: z.string(),
+      /** Why the pattern fits this code. */
       explanation: z.string(),
+      /** The property of the input or the problem the pattern relies on (sorted input, monotonic window, overlapping subproblems). */
+      supportingProperty: z.string(),
+      /** For could_apply: whether adopting it lowers the Big-O. not_applicable for patterns already used. */
+      improvesComplexity: z.enum(['yes', 'no', 'not_applicable']),
       whenApplicable: z.string(),
       tradeoffs: z.string(),
       ...lines,
@@ -44,6 +51,8 @@ export const aiReviewOutput = z.object({
       kind: z.enum(['asymptotic', 'constant_factor', 'memory']),
       priority: z.enum(['high', 'medium', 'low']),
       issue: z.string(),
+      /** A short excerpt copied verbatim from the program showing the inefficiency, or an empty string. */
+      evidence: z.string(),
       whyItMatters: z.string(),
       suggestion: z.string(),
       tradeoffs: z.string(),

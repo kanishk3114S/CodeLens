@@ -20,6 +20,7 @@ const schema = z.object({
   EXECUTION_PROVIDER: optional(z.enum(['judge0'])),
   JUDGE0_BASE_URL: optional(z.string().url()),
   JUDGE0_API_KEY: optional(z.string()),
+  EXECUTION_MAX_CONCURRENCY: z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), z.coerce.number().int().min(1).max(64).default(4)),
 
   AI_PROVIDER: optional(z.enum(['anthropic'])),
   AI_API_KEY: optional(z.string()),

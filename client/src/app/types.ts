@@ -79,16 +79,24 @@ export interface AiReview {
     title: string;
     description: string;
     evidence: string;
+    /** Why it matters (schema 2.1; empty for older reviews). */
+    impact?: string;
     recommendation: string;
     lineStart: number | null;
     lineEnd: number | null;
     evidenceVerified: boolean;
+    /** Boilerplate advice not tied to verified code (schema 2.1): shown, never scored. */
+    generic?: boolean;
   }>;
   patterns: Array<{
     name: string;
     status: 'used' | 'could_apply';
     evidence: string;
     explanation: string;
+    /** The input or problem property the pattern relies on (schema 2.1). */
+    supportingProperty?: string;
+    /** Whether adopting it lowers the Big-O (schema 2.1). */
+    improvesComplexity?: 'yes' | 'no' | 'not_applicable';
     whenApplicable: string;
     tradeoffs: string;
     lineStart: number | null;
@@ -101,6 +109,8 @@ export interface AiReview {
     kind: 'asymptotic' | 'constant_factor' | 'memory';
     priority: Level;
     issue: string;
+    /** Verbatim excerpt showing the inefficiency (schema 2.1). */
+    evidence?: string;
     whyItMatters: string;
     suggestion: string;
     tradeoffs: string;

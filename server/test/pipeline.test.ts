@@ -111,3 +111,54 @@ test('the public job never carries the source code', async () => {
   const r = await finished('u1', startAnalysis('u1', input()).job.id);
   assert.equal(JSON.stringify(r).includes('return sum(xs)'), false);
 });
+
+// ---------------------------------------------------------------- Phase 3: idempotency
+
+test('the same Idempotency-Key returns the original job, even after it finished, and runs once', async () => {
+  let runs = 0;
+  setExecutionProviderForTests(provider(async () => {
+    runs++;
+    return executionResult();
+  }));
+  const sub = input();
+  const first = startAnalysis('u-idem', sub, { idempotencyKey: 'key-abcdef-1' });
+  await finished('u-idem', first.job.id);
+  const again = startAnalysis('u-idem', sub, { idempotencyKey: 'key-abcdef-1' });
+  assert.equal(again.reused, true);
+  assert.equal(again.job.id, first.job.id);
+  assert.equal(runs, 1);
+});
+
+test('the same Idempotency-Key with a different submission is refused with 422', async () => {
+  const first = startAnalysis('u-idem2', input(), { idempotencyKey: 'key-abcdef-2' });
+  await finished('u-idem2', first.job.id);
+  assert.throws(
+    () => startAnalysis('u-idem2', input(), { idempotencyKey: 'key-abcdef-2' }),
+    (e: unknown) => e instanceof AppError && e.status === 422 && e.code === 'idempotency_key_reused',
+  );
+});
+
+test('Idempotency-Keys are per user: another user with the same key gets their own job', async () => {
+  const sub = input();
+  const a = startAnalysis('u-idem-a', sub, { idempotencyKey: 'key-shared-1' });
+  const b = startAnalysis('u-idem-b', sub, { idempotencyKey: 'key-shared-1' });
+  assert.notEqual(a.job.id, b.job.id);
+  assert.equal(b.reused, false);
+  await finished('u-idem-a', a.job.id);
+  await finished('u-idem-b', b.job.id);
+});
+
+test('without a key, a finished job is not reused: a deliberate re-run runs again', async () => {
+  let runs = 0;
+  setExecutionProviderForTests(provider(async () => {
+    runs++;
+    return executionResult();
+  }));
+  const sub = input();
+  const first = startAnalysis('u-rerun', sub);
+  await finished('u-rerun', first.job.id);
+  const second = startAnalysis('u-rerun', sub);
+  assert.notEqual(second.job.id, first.job.id);
+  await finished('u-rerun', second.job.id);
+  assert.equal(runs, 2);
+});

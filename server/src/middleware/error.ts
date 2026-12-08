@@ -1,12 +1,13 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express';
 import mongoose from 'mongoose';
 import { AppError } from '../utils/errors.js';
+import { log } from '../utils/logger.js';
 
 export const notFoundHandler: RequestHandler = (_req, res) => {
   res.status(404).json({ error: { code: 'not_found', message: 'No such endpoint.' } });
 };
 
-export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
+export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   if (err instanceof AppError) {
     res.status(err.status).json({ error: { code: err.code, message: err.message, details: err.details } });
     return;
@@ -25,6 +26,6 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     return;
   }
   // Log the error itself, never the request body (it may hold passwords or source code).
-  console.error('Unhandled error:', err instanceof Error ? err.stack : err);
+  log.error('unhandled error', { requestId: req.requestId, userId: req.userId, method: req.method, category: 'internal_error', error: err });
   res.status(500).json({ error: { code: 'internal_error', message: 'Something went wrong on our side.' } });
 };

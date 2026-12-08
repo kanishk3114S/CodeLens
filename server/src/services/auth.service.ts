@@ -81,7 +81,7 @@ export async function rotateRefreshToken(raw: string, userAgent: string | undefi
   const claimed = await RefreshToken.findOneAndUpdate(
     { _id: existing._id, revokedAt: null },
     { revokedAt: new Date() },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!claimed) {
     await RefreshToken.updateMany({ familyId: existing.familyId, revokedAt: null }, { revokedAt: new Date() });

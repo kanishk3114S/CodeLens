@@ -138,3 +138,13 @@ test('the full analysis endpoints require authentication', async () => {
   const poll = await call('/analysis/00000000-0000-4000-8000-000000000000');
   assert.equal(poll.status, 401);
 });
+
+test('every response carries a request id; a safe caller id is echoed, an unsafe one replaced', async () => {
+  const a = await call('/health');
+  assert.match(a.headers.get('x-request-id') ?? '', /^[0-9a-f-]{36}$/);
+  const b = await call('/health', { headers: { 'X-Request-Id': 'client-req-12345' } });
+  assert.equal(b.headers.get('x-request-id'), 'client-req-12345');
+  const c = await call('/health', { headers: { 'X-Request-Id': 'bad id; injected=1' } });
+  assert.notEqual(c.headers.get('x-request-id'), 'bad id; injected=1');
+  assert.match(c.headers.get('x-request-id') ?? '', /^[0-9a-f-]{36}$/);
+});
