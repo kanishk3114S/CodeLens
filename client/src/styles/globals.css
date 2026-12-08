@@ -1,0 +1,244 @@
+/*
+  CodeLens page CSS. The design kit (public/assets, unedited) owns the page: grid, sections, type,
+  nav, buttons, cards and grounds. This file holds only what the kit lacks: the insides of the
+  product pictures, and the app-frame recipe from the skill's sections library.
+
+  Tailwind: utilities only (no preflight, no default palette or scale), on the kit's 4px grid and
+  the kit's UI tokens (--u-*, set by assets/ui/base.css on every .ui element). The rules below
+  compose those utilities with @apply. The markup is not scanned (source(none)): the kit's own
+  class names (start-7, grid, fill) would otherwise match Tailwind utilities and move the layout.
+*/
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+
+@theme inline {
+  --*: initial;
+  --spacing: 4px;
+  --breakpoint-sm: 640px;
+  --breakpoint-lg: 1024px;
+  --breakpoint-xl: 1280px;
+  --color-ink: var(--u-ink);
+  --color-muted: var(--u-muted);
+  --color-accent: var(--u-accent);
+  --color-line: var(--u-line);
+  --color-fill: var(--u-fill);
+  --font-code: var(--ui-mono);
+  --font-ui: var(--ui-font);
+  --text-meta: 12px;
+  --text-meta--line-height: 16px;
+  --text-ui: 13px;
+  --text-ui--line-height: 20px;
+  --text-bigo: 22px;
+  --text-bigo--line-height: 28px;
+  --radius-ui: var(--u-r2);
+  --font-weight-medium: 500;
+}
+
+/* the React root adds no box: the kit reads header.nav, main and footer.closing as the page */
+#root { display: contents; }
+
+/* the selected tab in the primary button's fill: one fill for every pressed or main control */
+.tab[aria-selected="true"] { background: var(--action); color: var(--action-ink); border-color: var(--action); }
+
+/* ---------------------------------------------------------------- the product pictures' tokens */
+.ui {
+  --fx-bg: #f7f6f3;
+  --fx-surface: #ecebe7;
+  --fx-ink: var(--p-ink);
+  --fx-muted: var(--p-muted);
+  --fx-accent: var(--p-accent);
+  --fx-accent-ink: #ffffff;
+  --ui-font: var(--font-text);
+  --ui-mono: var(--font-mono);
+  --ui-radius: 6px;
+  font-family: var(--ui-font);
+  color: var(--u-ink);
+}
+.cl-bigo { @apply font-code text-bigo font-medium text-ink; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+/* small rows of a label and a value */
+.cl-rows { @apply m-0; }
+.cl-rows > div { @apply flex items-baseline justify-between gap-4 px-4 py-2 border-t border-line text-ui; }
+.cl-rows dt { @apply text-muted; }
+.cl-rows dd { @apply m-0 font-medium text-ink text-right; font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------- hero collage */
+/* the window: as tall as the frame below its inset, its chip and hint kept clear of the cut edge */
+.hero__art > .cl-win { min-height: calc(100% - var(--s-8) + 40px); }
+/* a narrower number gutter, and 12px code on a phone, so every line fits the window whole */
+.cl-win .ui-code__ln { padding-left: 40px; }
+.cl-win .ui-code__ln::before { width: 26px; }
+@media (max-width: 639px) { .cl-win .ui-code__pre { font-size: 12px; } }
+@media (max-width: 1023px) { .hero__art > .cl-win { min-height: calc(100% - var(--s-6) + 40px); } }
+.hero__art > .cl-win .ui-code__tabs,
+.hero__art > .cl-win .ui-code__hint { padding-right: var(--ly-cut-room); }
+.hero__art > .cl-win .ui-code__hint { border-bottom: 1px solid var(--u-line); }
+/* the still card over the window's lower right (a phone hides it: layout.css) */
+.hero__art > .cl-note {
+  right: var(--s-6); bottom: var(--s-6); z-index: 2; width: min(320px, calc(100% - 2 * var(--s-6)));
+  @apply grid gap-3 p-4;
+}
+.cl-note__head { @apply flex items-center justify-between gap-2 text-ui; }
+.cl-note__head b { @apply font-medium; }
+.cl-facts { @apply m-0 grid grid-cols-2 gap-3; }
+.cl-facts > div { @apply grid gap-1 rounded-ui bg-fill px-3 py-2; }
+.cl-facts dt { @apply text-meta text-muted; }
+.cl-facts dd { @apply m-0; }
+.cl-note__foot { @apply m-0 text-ui text-muted; }
+.cl-note__foot b { @apply font-medium text-ink; }
+
+/* ---------------------------------------------------------------- tabs tour */
+.cl-tour { align-items: start; }
+@media (min-width: 1024px) { .cl-tour > .frame { min-height: var(--ly-fit); } }
+@media (min-width: 640px) and (max-width: 1023px) { .cl-tour > .frame { --ratio: 60%; } }
+/* every tab's text shares one cell, the hidden ones kept invisible in it, so the section is the same
+   height whichever tab is open (system.js toggles [hidden]) */
+.cl-tour__panels { margin-top: var(--s-6); display: grid; }
+.cl-tour__panel { grid-area: 1 / 1; display: grid; gap: var(--s-4); justify-items: start; align-content: start; }
+.cl-tour__panel[hidden] { display: grid; visibility: hidden; }
+.cl-tour__panel p { max-width: 46ch; }
+/* each screen: one fixed width, cut by the frame's bottom (to-edge), so the frame never resizes */
+.cl-slot { --w: 460px; width: min(460px, calc(100% - 48px)); }
+.cl-slot > .ui-panel { height: 100%; width: 100%; overflow: hidden; }
+@media (max-width: 639px) { .cl-slot { width: auto; } .cl-tour > .frame { --ratio: 75%; } }
+.cl-screen__bar { @apply flex items-center gap-2 h-10 px-3 border-b border-line bg-fill text-ui text-muted; }
+.cl-screen__bar .ui-dots { margin-right: var(--s-1); }
+.cl-screen__foot { @apply m-0 px-4 py-3 border-t border-line text-meta text-muted; }
+.cl-io { @apply grid gap-3 p-4; }
+.cl-io__block { @apply grid gap-1; }
+.cl-io__label { @apply text-meta text-muted font-code; }
+.cl-io pre { @apply m-0 rounded-ui bg-fill px-3 py-2 font-code text-ui text-ink; white-space: pre; }
+.cl-io pre.cl-io__empty { @apply text-muted; }
+.cl-bounds { @apply m-0; }
+.cl-bounds > div { @apply grid gap-1 px-4 py-3 border-b border-line; grid-template-columns: minmax(0, 1fr) auto; }
+.cl-bounds dt { @apply text-ui text-muted; }
+.cl-bounds dd { @apply m-0; }
+.cl-bounds dd.cl-bigo { grid-row: 1 / span 2; grid-column: 2; align-self: center; }
+.cl-bounds__why { @apply text-ui text-ink; }
+.cl-notes { @apply m-0 grid gap-0 p-0 list-none border-t border-line; }
+.cl-notes li { @apply grid gap-1 px-4 py-3 border-b border-line text-ui; }
+.cl-notes b { @apply font-medium text-ink; }
+.cl-notes span { @apply text-muted; }
+
+/* ---------------------------------------------------------------- steps */
+.cl-steps .panel { --ax: 16px; --ay: 24px; }
+.cl-steps .stage > .at-corner { width: 300px; }
+.cl-steps .stage > .at-center { width: calc(100% - 48px); max-width: 240px; }
+.cl-steps .stage > .at-center > .ui { width: 100%; }
+.cl-steps .stage > .at-right { width: calc(100% - 32px); max-width: 280px; }
+@media (max-width: 639px) { .cl-steps .stage > :is(.at-corner, .at-right) { width: auto; max-width: none; } }
+/* a phone: the four cards in two screens, the number beside the title and lower panels */
+@media (max-width: 639px) {
+  #how { --hm: 2; }
+  .cl-steps .card { display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: var(--s-3); align-items: center; }
+  .cl-steps .card > :not(.step-num, h3) { grid-column: 1 / -1; }
+  .cl-steps .card > .panel { --p-h: 172px; }
+  .cl-langs li { height: 32px; }
+}
+/* a tablet: the four cards one under another fill exactly two screens */
+@media (min-width: 640px) and (max-width: 1023px) {
+  #how { --h: 2; }
+  .cl-steps .card > .panel { --p-h: 220px; }
+}
+.cl-mini .ui-code__ln { padding-left: 36px; }
+.cl-mini .ui-code__ln::before { width: 22px; }
+/* the step editor is small and sits on the inset panel: its code in full ink, not the fragment's 68% */
+.cl-mini .ui-code__pre { color: var(--u-ink); }
+/* a small desktop (1024-1279px): the four cards are narrow (a 176px panel at 1024), so the editor's code
+   starts nearer the edge and the right-hand fade is shorter, keeping the lines that show out of the fade */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .cl-steps .panel { --ax: 12px; }
+  .cl-mini .ui-code__pre { font-size: 12px; }
+  .cl-mini .ui-code__ln { padding-left: 28px; padding-right: 8px; }
+  .cl-mini .ui-code__ln::before { width: 16px; }
+  .cl-steps .stage--fade-br {
+    -webkit-mask: linear-gradient(to bottom, #000 calc(100% - var(--fade-h)), transparent calc(100% - 4px)), linear-gradient(to right, #000 calc(100% - 40px), transparent calc(100% - 4px));
+    mask: linear-gradient(to bottom, #000 calc(100% - var(--fade-h)), transparent calc(100% - 4px)), linear-gradient(to right, #000 calc(100% - 40px), transparent calc(100% - 4px));
+  }
+}
+.cl-langs { @apply m-0 p-1 list-none grid gap-1; }
+.cl-langs li { @apply flex items-center justify-between gap-2 h-9 px-3 rounded-ui text-ui text-muted; }
+.cl-langs li.is-on { @apply bg-fill text-ink font-medium; box-shadow: inset 0 0 0 1px var(--u-line-2); }
+.cl-langs__check { @apply text-meta text-accent; }
+.cl-pair { @apply grid; }
+.cl-pair__row { @apply flex flex-wrap items-center gap-x-2 gap-y-1 p-3 text-ui; }
+.cl-pair__row + .cl-pair__row { @apply border-t border-line; }
+.cl-pair__name { @apply font-medium text-ink; flex-basis: 100%; }
+.cl-pair__detail { @apply font-code text-meta text-muted; }
+.cl-score { @apply grid; }
+.cl-score__total { @apply m-0 flex items-baseline gap-2 px-4 pt-4 pb-3; }
+.cl-score__total b { @apply font-code font-medium text-ink; font-size: 32px; line-height: 1; }
+.cl-score__total span { @apply text-ui text-muted; }
+
+/* ---------------------------------------------------------------- the report: the app-frame recipe
+   (references/sections-library.md, app-frame), then the panes' insides */
+.app.ui { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); margin-top: var(--s-7); background: var(--u-bg); border: 1px solid var(--u-border); border-radius: var(--u-r); box-shadow: var(--u-shadow); }
+.app > .app__pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+.app > .app__pane + .app__pane { border-left: 1px solid var(--u-line); }
+.app > .app__pane::after { content: ""; position: absolute; inset: auto 0 0 0; height: 64px; background: linear-gradient(transparent, var(--u-bg)); pointer-events: none; }
+@media (min-width: 1024px) and (max-width: 1279px) { .app.ui { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); } }
+@media (max-width: 1023px) {
+  .app.ui { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .app > .app__pane--list { max-height: 252px; }
+  .app > .app__pane--list::after { display: none; }
+  .app > .app__pane + .app__pane { border-left: 0; border-top: 1px solid var(--u-line); }
+}
+/* the recipe hides the code pane on a phone; here the code is half the point, so it stays (above the
+   report, at the tablet's height), and the report section takes two screens */
+@media (max-width: 1023px) {
+  .cl-app .app__pane--list :is(.cl-io, .cl-rows) { display: none; }
+}
+@media (max-width: 639px) {
+  #report { --hm: 2; }
+}
+.cl-report-head { align-items: start; }
+.cl-report-head__line { color: var(--ink); font-size: var(--t-lead); line-height: 1.5; max-width: 52ch; }
+/* the code pane: the kit's editor, full width of its pane */
+.cl-app .app__pane--list.ui-code { width: auto; }
+.cl-io--pane { @apply border-t border-line; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* the report pane */
+.cl-report { @apply grid content-start; }
+.cl-report__bar { @apply flex items-center gap-3 h-10 px-4 border-b border-line bg-fill text-ui; }
+.cl-report__file { @apply text-muted font-code text-meta; }
+.cl-report__top { @apply grid gap-4 px-4 py-4 border-b border-line; grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+.cl-report__score { @apply flex items-baseline gap-2; }
+.cl-report__score b { @apply font-code font-medium text-ink; font-size: 36px; line-height: 1; letter-spacing: -0.02em; }
+.cl-report__score span { @apply text-ui text-muted; }
+.cl-report__cats { @apply m-0 grid gap-x-4 gap-y-1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cl-report__cats > div { @apply flex items-baseline justify-between gap-2 text-ui; }
+.cl-report__cats dt { @apply text-muted; }
+.cl-report__cats dd { @apply m-0 font-medium text-ink; font-variant-numeric: tabular-nums; }
+.cl-report__bounds { @apply grid border-b border-line; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cl-report__bounds > div { @apply grid gap-1 px-4 py-3; align-content: start; }
+.cl-report__bounds > div + div { @apply border-l border-line; }
+.cl-report__label { @apply text-meta text-muted; }
+.cl-report__why { @apply text-ui text-muted; }
+.cl-report__block { @apply grid gap-2 px-4 py-3 border-b border-line; }
+.cl-report__list { @apply m-0 grid gap-1 text-ui text-ink; padding-left: 18px; }
+.cl-report__patterns { @apply m-0 p-0 list-none grid gap-2; }
+.cl-report__patterns li { @apply grid gap-3 text-ui; grid-template-columns: 112px minmax(0, 1fr); }
+.cl-report__patterns b { @apply font-medium text-ink; }
+.cl-report__patterns span { @apply text-muted; }
+.cl-report__next { @apply m-0 text-ui text-ink; }
+@media (max-width: 639px) {
+  .cl-report__top { grid-template-columns: minmax(0, 1fr); }
+  .cl-report__bounds { grid-template-columns: minmax(0, 1fr); }
+  .cl-report__bounds > div + div { border-left: 0; border-top: 1px solid var(--u-line); }
+  .cl-report__patterns li { grid-template-columns: minmax(0, 1fr); gap: var(--s-1); }
+}
+
+/* a tablet: the report sits under the code pane in one screen, so its blocks run a little tighter
+   to keep the last one (Recommended next) whole inside the frame */
+@media (min-width: 640px) and (max-width: 1023px) {
+  .cl-report__top { padding-block: var(--s-3); }
+  .cl-report__block, .cl-report__bounds > div { padding-block: 10px; }
+  .cl-app.app.ui { margin-top: var(--s-5); }
+  .cl-app .app__pane--list .ui-code__pre { padding-block: 8px; }
+  .cl-app .app__pane--open::after { display: none; }
+}
+
+/* ---------------------------------------------------------------- footer
+   the link columns end on the container's right line: the first starts at column 9 on a desktop,
+   and on a tablet or a phone the two share the row */
+@media (max-width: 1023px) { .footer .footer__col { grid-column: auto / span 6; } }
+.cl-win__tag { margin-left: var(--s-2); }
+/* bracket punctuation in the code pictures (CodeLines): one step quieter than the names */
+.ui-code .p { color: var(--u-muted); }

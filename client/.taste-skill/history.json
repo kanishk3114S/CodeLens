@@ -1,0 +1,35 @@
+{
+ "palettes": [
+  "stone-blueprint"
+ ],
+ "types": [
+  "familjen"
+ ],
+ "dealt": [
+  "reddit",
+  "urbanist",
+  "manrope"
+ ],
+ "moments": [
+  {
+   "id": "marquee-row",
+   "at": "2026-12-08T11:37:55.695Z",
+   "seed": "7284df8f"
+  },
+  {
+   "id": "iris-opens",
+   "at": "2026-12-08T11:38:15.351Z",
+   "seed": "48c598c7"
+  },
+  {
+   "id": "liquid-type",
+   "at": "2026-12-08T12:37:09.459Z",
+   "seed": "codelens-2"
+  },
+  {
+   "id": "cursor-spotlight",
+   "at": "2026-12-08T12:37:16.952Z",
+   "seed": "codelens-3"
+  }
+ ]
+}

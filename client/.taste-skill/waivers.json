@@ -1,0 +1,7 @@
+[
+  {
+    "check": "container-edges",
+    "target": "section#report > div.mo-lc__stage",
+    "reason": "the dealt moment line-carries-colour (kit file, unedited) draws its cover in this z-index 20 stage, inset by --mo-gap inside the section; the stage exists only while the line scrolls and is display:none once open, on a phone and under reduced motion"
+  }
+]

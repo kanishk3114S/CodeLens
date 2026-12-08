@@ -1,0 +1,6 @@
+gate: checking dist/index.html (software); this takes a few minutes on a CPU Chrome
+gate: no open FAIL
+  WAIVED container-edges section#report > div.mo-lc__stage: the dealt moment line-carries-colour (kit file, unedited) draws its cover in this z-index 20 stage, inset by --mo-gap inside the section; the stage exists only while the line scrolls and is display:none once open, on a phone and under reduced motion
+  waiver ignored (matches no open finding): flush "div.mo-lc__cover"
+  25 WARN (not blocking), first: flush section#report > div.mo-lc__stage > div.; spill section#report > div.mo-lc__stage > div.; button-styles button#tab-run "Run the program"; copy-headings h2#report-h "Every run ends in a report ; copy-headings div.wrap > div.grid.cl-steps > article.c
+GATE: PASS

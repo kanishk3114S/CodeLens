@@ -1,0 +1,6 @@
+node_modules
+dist
+dist-ssr
+*.local
+.taste-skill/chrome-check
+.taste-skill/shots
