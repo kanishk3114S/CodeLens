@@ -202,7 +202,7 @@ export async function reviewCode(language: LanguageId, code: string, ctx: Review
     // Never truncate: a review of part of the file presented as a review of the file would mislead.
     throw new AppError(413, 'ai_input_too_large', `The AI review takes programs up to ${AI_MAX_CODE_BYTES / 1024} KB, so this one was not reviewed.`);
   }
-  const { data, model } = await callStructured({
+  const { data, model, provider } = await callStructured({
     schema: aiReviewOutput,
     system: SYSTEM_PROMPT,
     user: buildUserMessage(language, code, ctx),
@@ -213,7 +213,7 @@ export async function reviewCode(language: LanguageId, code: string, ctx: Review
   return {
     ...checkAgainstSource(data, code),
     schemaVersion: AI_SCHEMA_VERSION,
-    provider: 'anthropic',
+    provider,
     model,
     generatedAt: new Date().toISOString(),
     coverage: { lines: code.split('\n').length, bytes, complete: true },

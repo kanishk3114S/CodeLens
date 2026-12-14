@@ -22,9 +22,10 @@ const schema = z.object({
   JUDGE0_API_KEY: optional(z.string()),
   EXECUTION_MAX_CONCURRENCY: z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), z.coerce.number().int().min(1).max(64).default(4)),
 
-  AI_PROVIDER: optional(z.enum(['anthropic'])),
+  AI_PROVIDER: optional(z.enum(['anthropic', 'xai'])),
   AI_API_KEY: optional(z.string()),
-  AI_MODEL: z.string().default('claude-opus-5-5'),
+  // Defaults per provider (see aiModel below) when left empty.
+  AI_MODEL: optional(z.string()),
 });
 
 const parsed = schema.safeParse(process.env);
@@ -39,4 +40,6 @@ export const env = parsed.data;
 export const isProduction = env.NODE_ENV === 'production';
 
 export const executionConfigured = Boolean(env.EXECUTION_PROVIDER === 'judge0' && env.JUDGE0_BASE_URL);
-export const aiConfigured = Boolean(env.AI_PROVIDER === 'anthropic' && env.AI_API_KEY);
+export const aiConfigured = Boolean(env.AI_PROVIDER && env.AI_API_KEY);
+/** The model every AI request names: AI_MODEL, or the provider's default. */
+export const aiModel = env.AI_MODEL ?? (env.AI_PROVIDER === 'xai' ? 'grok-4.7' : 'claude-opus-5-5');

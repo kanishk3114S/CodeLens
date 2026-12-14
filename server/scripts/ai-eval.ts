@@ -3,7 +3,7 @@
  *
  *   npm run eval:ai
  *
- * Needs AI_PROVIDER=anthropic and AI_API_KEY in server/.env. Sends a handful of small programs with
+ * Needs AI_PROVIDER (anthropic or xai) and AI_API_KEY in server/.env. Sends a handful of small programs with
  * known properties to the configured model and checks what came back after CodeLens's validation:
  * whether known problems were found, whether quotes were real, how much generic advice slipped through,
  * and whether an injection in the code changed anything. Prints a summary only; it never prints the key,
@@ -57,7 +57,7 @@ const probes: Probe[] = [
 
 async function main() {
   if (!aiEnabled()) {
-    console.error('AI review is not configured (set AI_PROVIDER=anthropic and AI_API_KEY in server/.env). Nothing was sent.');
+    console.error('AI review is not configured (set AI_PROVIDER and AI_API_KEY in server/.env). Nothing was sent.');
     process.exit(2);
   }
   let failures = 0;
