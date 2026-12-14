@@ -22,10 +22,13 @@ const schema = z.object({
   JUDGE0_API_KEY: optional(z.string()),
   EXECUTION_MAX_CONCURRENCY: z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), z.coerce.number().int().min(1).max(64).default(4)),
 
-  AI_PROVIDER: optional(z.enum(['anthropic', 'xai'])),
+  AI_PROVIDER: optional(z.enum(['anthropic', 'xai', 'groq'])),
   AI_API_KEY: optional(z.string()),
   // Defaults per provider (see aiModel below) when left empty.
   AI_MODEL: optional(z.string()),
+  // AI requests one account may make per day, and AI requests in flight server-wide.
+  AI_DAILY_LIMIT_PER_USER: z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), z.coerce.number().int().min(1).max(10_000).default(50)),
+  AI_MAX_CONCURRENCY: z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), z.coerce.number().int().min(1).max(32).default(3)),
 });
 
 const parsed = schema.safeParse(process.env);
@@ -42,4 +45,5 @@ export const isProduction = env.NODE_ENV === 'production';
 export const executionConfigured = Boolean(env.EXECUTION_PROVIDER === 'judge0' && env.JUDGE0_BASE_URL);
 export const aiConfigured = Boolean(env.AI_PROVIDER && env.AI_API_KEY);
 /** The model every AI request names: AI_MODEL, or the provider's default. */
-export const aiModel = env.AI_MODEL ?? (env.AI_PROVIDER === 'xai' ? 'grok-4.7' : 'claude-opus-5-5');
+const DEFAULT_MODELS = { anthropic: 'claude-opus-5-5', xai: 'grok-4.7', groq: 'openai/gpt-oss-120b' } as const;
+export const aiModel = env.AI_MODEL ?? DEFAULT_MODELS[env.AI_PROVIDER ?? 'anthropic'];

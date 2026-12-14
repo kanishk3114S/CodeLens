@@ -1,6 +1,8 @@
 import { defineConfig, type Connect, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { fileURLToPath } from 'node:url';
+import { securityHeaders } from './scripts/security-headers.mjs';
 
 // Two pages. index.html is the landing page: React renders it to HTML at build time
 // (scripts/prerender.mjs) and the design kit's scripts drive it, so the build drops its React entry
@@ -42,8 +44,24 @@ function appRoutes(): Plugin {
 // The API runs separately (server/, port 4000 by default); the browser only ever talks to this origin.
 const apiProxy = { '/api': { target: process.env.CODELENS_API_ORIGIN ?? 'http://localhost:4000', changeOrigin: false } };
 
+// `vite preview` serves the built site with the same security headers a production host gets
+// (scripts/security-headers.mjs), minus the HTTPS-only ones, so the CSP is exercised before deploying.
+function previewSecurityHeaders(): Plugin {
+  return {
+    name: 'codelens-preview-security-headers',
+    configurePreviewServer: (server) => {
+      const headers = securityHeaders(fileURLToPath(new URL('./dist/', import.meta.url)), { https: false });
+      server.middlewares.use((req, res, next) => {
+        // the proxied API sets its own headers
+        if (!req.url?.startsWith('/api')) for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig(({ isSsrBuild }) => ({
-  plugins: [react(), tailwindcss(), staticLanding(), appRoutes()],
+  plugins: [react(), tailwindcss(), staticLanding(), appRoutes(), previewSecurityHeaders()],
   server: { proxy: apiProxy },
   preview: { proxy: apiProxy },
   worker: { format: 'es' },

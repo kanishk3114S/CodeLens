@@ -14,6 +14,12 @@ async function main() {
     console.info(`  execution: ${executionConfigured ? 'judge0' : 'not configured (runs answer 503)'}`);
     console.info(`  AI review: ${aiConfigured ? `${env.AI_PROVIDER}, ${aiModel}` : 'not configured (reviews answer 503)'}`);
   });
+  // Slow or stalled clients cannot hold connections open: headers within 15 s, the whole request
+  // within 30 s (bodies are at most 320 KB). Responses may take longer (AI, benchmarks); that is not limited here.
+  server.headersTimeout = 15_000;
+  server.requestTimeout = 30_000;
+  server.keepAliveTimeout = 5_000;
+  server.maxHeadersCount = 100;
   const shutdown = () => {
     server.close(() => void disconnectDb().finally(() => process.exit(0)));
   };

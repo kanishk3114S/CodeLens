@@ -191,3 +191,64 @@ test('Phase 4: capabilities report the lab honestly when AI and execution are un
   assert.equal(r.body.lab.versions, 'ready');
   assert.equal(r.body.lab.limits.testCases, 12);
 });
+
+/* ---------------------------------------------------------------- hardening */
+
+test('hardening: API responses are never cached and may not load anything or be framed', async () => {
+  for (const r of [await call('/capabilities'), await call('/nope'), await post('/auth/login', {})]) {
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+    const csp = r.headers.get('content-security-policy') ?? '';
+    assert.match(csp, /default-src 'none'/);
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.equal(r.headers.get('referrer-policy'), 'no-referrer');
+    assert.equal(r.headers.get('cross-origin-resource-policy'), 'same-origin');
+  }
+});
+
+test('hardening: every API request counts against a per-network ceiling', async () => {
+  const r = await call('/capabilities');
+  assert.match(r.headers.get('ratelimit-policy') ?? '', /q=600; w=300/);
+});
+
+test('hardening: refresh and logout refuse requests a browser marks as started by another site', async () => {
+  for (const site of ['cross-site', 'same-site']) {
+    for (const path of ['/auth/refresh', '/auth/logout']) {
+      const r = await post(path, {}, { 'Sec-Fetch-Site': site, Cookie: 'cl_refresh=abc' });
+      assert.equal(r.status, 403, `${path} ${site}`);
+      assert.equal(r.body.error.code, 'forbidden_origin');
+    }
+  }
+  // the app's own requests are same-origin and still reach the handler (no cookie here: 401, not 403)
+  const own = await post('/auth/refresh', {}, { 'Sec-Fetch-Site': 'same-origin', Origin: 'http://localhost:5173' });
+  assert.equal(own.status, 401);
+});
+
+test('hardening: an access token signed with the right key but without the issuer and audience is refused', async () => {
+  const jwt = (await import('jsonwebtoken')).default;
+  const secret = process.env.JWT_ACCESS_SECRET!;
+  const bare = jwt.sign({ tv: 0 }, secret, { algorithm: 'HS256', subject: '64b7f0c2a1b2c3d4e5f60718', expiresIn: 60 });
+  const wrongAud = jwt.sign({ tv: 0 }, secret, { algorithm: 'HS256', subject: '64b7f0c2a1b2c3d4e5f60718', issuer: 'codelens-api', audience: 'someone-else', expiresIn: 60 });
+  const none = `${Buffer.from('{"alg":"none","typ":"JWT"}').toString('base64url')}.${Buffer.from('{"sub":"64b7f0c2a1b2c3d4e5f60718","tv":0,"iss":"codelens-api","aud":"codelens-app"}').toString('base64url')}.`;
+  for (const token of [bare, wrongAud, none]) {
+    const r = await call('/auth/me', { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(r.status, 401);
+  }
+});
+
+test('hardening: weak, over-long and email-based passwords are refused at registration', async () => {
+  const cases: Array<[string, RegExp]> = [
+    ['Password123', /too common/],
+    ['a1'.repeat(40), /72 bytes/],
+    ['jordanlee99', /email address/],
+  ];
+  for (const [password, message] of cases) {
+    const r = await post('/auth/register', { name: 'J', email: 'jordanlee@example.com', password });
+    assert.equal(r.status, 400, password);
+    assert.match(r.body.error.details.password, message);
+  }
+});
+
+test('hardening: NoSQL operators in place of strings are refused before the database', async () => {
+  const r = await post('/auth/login', { email: { $ne: null }, password: { $ne: null } });
+  assert.equal(r.status, 400);
+});

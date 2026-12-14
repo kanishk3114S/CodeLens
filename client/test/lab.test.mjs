@@ -98,3 +98,32 @@ test('workspace: lab panels are separate tabs, and editor replacements can be un
   assert.match(src, /setUndo\(\{ language, code, stdin, what \}\)/);
   assert.match(src, /\.mode-panel\[hidden\]|hidden=\{mode !== /);
 });
+
+test('safe highlight: Monaco-shaped markup passes, anything else falls back to plain text', async () => {
+  const { safeHighlightHtml } = await import('../src/app/report/safeHtml.ts');
+  const good = '<div class="monaco-tokenized-source"><span class="mtk1">if&nbsp;(a&nbsp;&lt;&nbsp;b)&nbsp;&amp;&amp;</span><br/><span style="color: #93a8ff;">x</span></div>';
+  assert.equal(safeHighlightHtml(good), good);
+  for (const bad of [
+    '<div><img src=x onerror=alert(1)></div>',
+    '<span onmouseover="alert(1)">x</span>',
+    '<span class="mtk1">a</span><script>alert(1)</script>',
+    '<a href="javascript:alert(1)">x</a>',
+    '<span style="background:url(https://evil.example/x)">x</span>',
+    '<span class="x" id="y">x</span>',
+    '<span>a < b</span>',
+    '<svg><use href="#x"/></svg>',
+    '<span>&</span>',
+  ]) assert.equal(safeHighlightHtml(bad), null, bad);
+});
+
+test('security headers: the policy allows only this origin and hashed inline scripts', async () => {
+  const { securityHeaders } = await import('../scripts/security-headers.mjs');
+  const h = securityHeaders(new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+  const csp = h['Content-Security-Policy'];
+  assert.match(csp, /script-src 'self'( 'sha256-[A-Za-z0-9+/=]+')*;/);
+  assert.doesNotMatch(csp, /unsafe-eval|script-src[^;]*unsafe-inline|\*/);
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /object-src 'none'/);
+  assert.equal(h['X-Frame-Options'], 'DENY');
+  assert.ok(h['Strict-Transport-Security']);
+});

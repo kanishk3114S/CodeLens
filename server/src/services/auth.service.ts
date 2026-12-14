@@ -7,6 +7,9 @@ import { RefreshToken } from '../models/RefreshToken.js';
 import { unauthorized } from '../utils/errors.js';
 
 const ALGORITHM = 'HS256' as const;
+// Tokens name who issued them and who they are for, so a token signed for anything else never passes.
+const ISSUER = 'codelens-api';
+const AUDIENCE = 'codelens-app';
 
 export async function hashPassword(password: string): Promise<string> {
   return bcrypt.hash(password, env.BCRYPT_COST);
@@ -28,13 +31,15 @@ export function signAccessToken(user: UserDoc): string {
   return jwt.sign({ tv: user.tokenVersion }, env.JWT_ACCESS_SECRET, {
     algorithm: ALGORITHM,
     subject: user.id as string,
+    issuer: ISSUER,
+    audience: AUDIENCE,
     expiresIn: env.ACCESS_TOKEN_TTL_SECONDS,
   });
 }
 
 export function verifyAccessToken(token: string): { userId: string; tokenVersion: number } {
   try {
-    const payload = jwt.verify(token, env.JWT_ACCESS_SECRET, { algorithms: [ALGORITHM] });
+    const payload = jwt.verify(token, env.JWT_ACCESS_SECRET, { algorithms: [ALGORITHM], issuer: ISSUER, audience: AUDIENCE });
     if (typeof payload === 'string' || typeof payload.sub !== 'string' || typeof payload.tv !== 'number') {
       throw unauthorized();
     }

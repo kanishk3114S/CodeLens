@@ -5,6 +5,7 @@
  */
 import { createContext, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { colorize } from '../components/monaco';
+import { safeHighlightHtml } from './safeHtml';
 import type { ReportData, Slot, SlotError } from './model';
 import type {
   AiReview,
@@ -376,7 +377,8 @@ function Excerpt({ code, caption, copy = true }: { code: string; caption?: React
   useEffect(() => {
     let live = true;
     colorize(code, language).then(
-      (out) => live && setHtml(out),
+      // highlighted markup is used only when it is exactly escaped text in spans; otherwise plain text
+      (out) => live && setHtml(safeHighlightHtml(out)),
       () => live && setHtml(null),
     );
     return () => {

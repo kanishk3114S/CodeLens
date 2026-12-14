@@ -11,6 +11,7 @@ export function emailError(email: string): string | undefined {
 export function newPasswordError(password: string): string | undefined {
   if (!password) return 'Choose a password.';
   if (password.length < 8) return 'Use at least 8 characters.';
-  if (password.length > 128) return 'Use 128 characters or fewer.';
+  // bcrypt on the server reads 72 bytes; the server also refuses common passwords and ones containing the email
+  if (new TextEncoder().encode(password).length > 72) return 'Use 72 bytes or fewer (about 72 plain characters).';
   if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) return 'Use at least one letter and one number.';
 }

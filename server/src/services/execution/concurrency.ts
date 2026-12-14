@@ -15,6 +15,7 @@ export class Gate {
     readonly maxActive: number,
     readonly maxQueued: number,
     readonly maxWaitMs: number,
+    private readonly busy: () => AppError = executionBusy,
   ) {}
 
   get stats() {
@@ -36,7 +37,7 @@ export class Gate {
       return Promise.resolve();
     }
     if (this.waiting.length >= this.maxQueued) {
-      return Promise.reject(busy());
+      return Promise.reject(this.busy());
     }
     return new Promise((resolve, reject) => {
       const entry = {
@@ -47,7 +48,7 @@ export class Gate {
         timer: setTimeout(() => {
           const i = this.waiting.indexOf(entry);
           if (i !== -1) this.waiting.splice(i, 1);
-          reject(busy());
+          reject(this.busy());
         }, this.maxWaitMs),
       };
       this.waiting.push(entry);
@@ -61,7 +62,7 @@ export class Gate {
   }
 }
 
-const busy = () =>
+const executionBusy = () =>
   new AppError(503, 'execution_busy', 'The execution service is busy with other runs. Please try again in a moment.');
 
 /** Wraps a provider so every run goes through the gate. Language listing is not gated. */

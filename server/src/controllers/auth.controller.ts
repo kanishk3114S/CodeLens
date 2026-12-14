@@ -24,15 +24,32 @@ const cookieOptions: CookieOptions = {
 };
 
 const email = z.string().trim().toLowerCase().max(254).email('Enter a valid email address.');
-const registerSchema = z.object({
-  name: z.string().trim().min(1, 'Enter your name.').max(80, 'Use 80 characters or fewer.'),
-  email,
-  password: z
-    .string()
-    .min(8, 'Use at least 8 characters.')
-    .max(128, 'Use 128 characters or fewer.')
-    .refine((p) => /[A-Za-z]/.test(p) && /\d/.test(p), 'Use at least one letter and one number.'),
-});
+// Passwords that pass the letter-and-number rule but are among the first ones guessed.
+const COMMON_PASSWORDS = new Set([
+  'password1', 'password12', 'password123', 'password1234', 'passw0rd', 'p4ssw0rd', 'qwerty123', 'qwerty1234', 'abc12345',
+  'abcd1234', 'iloveyou1', 'welcome1', 'welcome123', 'admin123', 'admin1234', 'letmein1', 'monkey123', 'dragon123',
+  'football1', 'baseball1', 'sunshine1', 'princess1', 'trustno1', '1q2w3e4r', '1qaz2wsx', 'zaq12wsx', 'test1234',
+  'changeme1', 'secret123', 'master123', 'login123', 'hello123', 'qwertyuiop1', 'asdf1234', 'codelens1', 'codelens123',
+]);
+
+const registerSchema = z
+  .object({
+    name: z.string().trim().min(1, 'Enter your name.').max(80, 'Use 80 characters or fewer.'),
+    email,
+    password: z
+      .string()
+      .min(8, 'Use at least 8 characters.')
+      // bcrypt reads only the first 72 bytes: anything longer would be silently ignored.
+      .refine((p) => Buffer.byteLength(p, 'utf8') <= 72, 'Use 72 bytes or fewer (about 72 plain characters).')
+      .refine((p) => /[A-Za-z]/.test(p) && /\d/.test(p), 'Use at least one letter and one number.')
+      .refine((p) => !COMMON_PASSWORDS.has(p.toLowerCase()), 'This password is too common. Choose another.'),
+  })
+  .superRefine((v, ctx) => {
+    const local = v.email.split('@')[0] ?? '';
+    if (local.length >= 4 && v.password.toLowerCase().includes(local)) {
+      ctx.addIssue({ code: 'custom', path: ['password'], message: 'Do not use your email address in your password.' });
+    }
+  });
 const loginSchema = z.object({ email, password: z.string().min(1, 'Enter your password.').max(128) });
 
 async function startSession(req: Request, res: Response, user: UserDoc, status: number) {

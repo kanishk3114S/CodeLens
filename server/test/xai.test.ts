@@ -4,7 +4,7 @@ import './helpers/env.js';
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { reviewCode } from '../src/services/ai/index.js';
-import { setXaiFetchForTests, XAI_BASE_URL } from '../src/services/ai/structured.js';
+import { GROQ_BASE_URL, setXaiFetchForTests, XAI_BASE_URL } from '../src/services/ai/structured.js';
 import { analyzeComplexity } from '../src/services/complexity/analyzer.js';
 import { AppError } from '../src/utils/errors.js';
 import { reviewOutput } from './helpers/fakes.js';
@@ -24,7 +24,7 @@ interface Sent { url: string; headers: Record<string, string>; body: Record<stri
 type Answer = Response | (() => never);
 
 /** A stand-in fetch: each call answers with the next response (or throws, like a network failure). */
-function fakeFetch(answers: Answer[]) {
+function fakeFetch(answers: Answer[], provider: 'xai' | 'groq' = 'xai') {
   const sent: Sent[] = [];
   let i = 0;
   const fetch = async (url: string, init: RequestInit) => {
@@ -33,7 +33,7 @@ function fakeFetch(answers: Answer[]) {
     if (typeof a === 'function') a();
     return (a as Response).clone();
   };
-  setXaiFetchForTests(fetch);
+  setXaiFetchForTests(fetch, provider);
   return sent;
 }
 
@@ -122,4 +122,62 @@ test('xai: a transient server error is retried and the call succeeds', async () 
   const r = await reviewCode('python', CODE, ctx());
   assert.equal(sent.length, 2);
   assert.equal(r.provider, 'xai');
+});
+
+/* ---------------------------------------------------------------- Groq (chat completions) */
+
+const chat = (content: string, finish = 'stop', extra: Record<string, unknown> = {}) =>
+  json(200, { model: 'openai/gpt-oss-120b', choices: [{ finish_reason: finish, message: { role: 'assistant', content, ...extra } }] });
+
+test('groq: the request is a chat completion with a strict JSON-schema response format', async () => {
+  const sent = fakeFetch([chat(JSON.stringify(reviewOutput()))], 'groq');
+  const r = await reviewCode('python', CODE, ctx());
+  assert.equal(sent[0].url, `${GROQ_BASE_URL}/chat/completions`);
+  assert.equal(sent[0].headers.authorization, 'Bearer test-key');
+  const body = sent[0].body as { messages: Array<{ role: string }>; response_format: { type: string; json_schema: { strict: boolean; schema: { type: string } } }; reasoning_effort: string; max_completion_tokens: number };
+  assert.deepEqual(body.messages.map((m) => m.role), ['system', 'user']);
+  assert.equal(body.response_format.type, 'json_schema');
+  assert.equal(body.response_format.json_schema.strict, true);
+  assert.equal(body.response_format.json_schema.schema.type, 'object');
+  assert.equal(body.reasoning_effort, 'medium');
+  assert.ok(body.max_completion_tokens > 16000, 'room for reasoning on top of the visible budget');
+  assert.equal(r.provider, 'groq');
+  assert.equal(r.model, 'openai/gpt-oss-120b');
+});
+
+test('groq: length cut-offs, refusals and schema failures are reported, never parsed', async () => {
+  fakeFetch([chat('{"summary":', 'length')], 'groq');
+  await rejectsWith(reviewCode('python', CODE, ctx()), 'ai_incomplete');
+  fakeFetch([chat('', 'stop', { refusal: 'I cannot help with that' })], 'groq');
+  await rejectsWith(reviewCode('python', CODE, ctx()), 'ai_declined');
+  const sent = fakeFetch([json(400, { error: { code: 'json_validate_failed', message: 'Failed to generate JSON' } })], 'groq');
+  await rejectsWith(reviewCode('python', CODE, ctx()), 'ai_invalid_output');
+  assert.equal(sent.length, 2, 'a schema failure is retried once like any invalid output');
+});
+
+test('groq: a rejected key and an exhausted quota map to the usual errors', async () => {
+  fakeFetch([json(401, { error: { message: 'Invalid API Key', code: 'invalid_api_key' } })], 'groq');
+  await rejectsWith(reviewCode('python', CODE, ctx()), 'ai_auth_failed');
+  fakeFetch([json(429, { error: { message: 'You exceeded your current quota', code: 'insufficient_quota' } })], 'groq');
+  await rejectsWith(reviewCode('python', CODE, ctx()), 'ai_quota');
+});
+
+test('groq: a per-minute rate limit is not mistaken for an empty account, and Retry-After is honoured', async () => {
+  const limited = () =>
+    new Response(JSON.stringify({ error: { message: 'Rate limit reached for model on tokens per minute (TPM). Need more tokens? Upgrade at https://console.groq.com/settings/billing', code: 'rate_limit_exceeded' } }), {
+      status: 429,
+      headers: { 'content-type': 'application/json', 'retry-after': '0' },
+    });
+  const sent = fakeFetch([limited(), chat(JSON.stringify(reviewOutput()))], 'groq');
+  const r = await reviewCode('python', CODE, ctx());
+  assert.equal(sent.length, 2, 'retried after the wait the provider asked for');
+  assert.equal(r.provider, 'groq');
+  fakeFetch([limited()], 'groq');
+  await rejectsWith(reviewCode('python', CODE, ctx()), 'ai_rate_limited');
+});
+
+test('groq: a Retry-After longer than the server waits ends the request at once', async () => {
+  const sent = fakeFetch([new Response('{"error":{"code":"rate_limit_exceeded","message":"requests per day"}}', { status: 429, headers: { 'retry-after': '3600' } })], 'groq');
+  await rejectsWith(reviewCode('python', CODE, ctx()), 'ai_rate_limited');
+  assert.equal(sent.length, 1);
 });

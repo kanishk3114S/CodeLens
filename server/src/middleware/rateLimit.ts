@@ -1,9 +1,21 @@
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
-import type { Request } from 'express';
+import type { Request, RequestHandler } from 'express';
+import { env } from '../config/env.js';
 
 const limited = (message: string) => ({ error: { code: 'rate_limited', message } });
 
 const base = { standardHeaders: 'draft-8' as const, legacyHeaders: false };
+
+/**
+ * Every API request, per IP: a ceiling well above normal use (status polling included) that stops
+ * floods and scraping of the endpoints that have no limit of their own.
+ */
+export const globalIpLimiter = rateLimit({
+  ...base,
+  windowMs: 5 * 60 * 1000,
+  limit: 600,
+  message: limited('Too many requests from this network. Please slow down.'),
+});
 
 /** Register and login, per IP. */
 export const authIpLimiter = rateLimit({
@@ -57,6 +69,18 @@ export const aiLimiter = rateLimit({
   keyGenerator: perUser,
   message: limited('You have reached the AI review limit for this hour.'),
 });
+
+/** AI requests per account per day (AI_DAILY_LIMIT_PER_USER), so one account cannot use up the provider quota. */
+export const aiDailyLimiter = rateLimit({
+  ...base,
+  windowMs: 24 * 60 * 60 * 1000,
+  limit: env.AI_DAILY_LIMIT_PER_USER,
+  keyGenerator: perUser,
+  message: limited('You have reached the daily AI limit for your account. It resets within 24 hours.'),
+});
+
+/** Both AI limits, hourly then daily. */
+export const aiLimits: RequestHandler[] = [aiLimiter, aiDailyLimiter];
 
 /** Status polling for a running analysis: cheap reads, but still bounded per user. */
 export const pollLimiter = rateLimit({
