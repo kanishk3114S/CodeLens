@@ -1,0 +1,40 @@
+# CodeLens on Render as one web service: Express serves the API under /api and the built site on
+# the same origin. Create it from the Render dashboard: New > Blueprint > this repository.
+# MongoDB is not on Render: use a MongoDB Atlas cluster and paste its connection string.
+services:
+  - type: web
+    name: codelens
+    runtime: node
+    plan: free
+    branch: main
+    autoDeploy: true
+    # devDependencies are needed to build (TypeScript, Vite), even though NODE_ENV is production
+    buildCommand: npm run install:all && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: SERVE_CLIENT
+        value: "true"
+      # Render's load balancer is the one proxy in front: rate limits see the real client address
+      - key: TRUST_PROXY
+        value: "1"
+      # CLIENT_ORIGIN defaults to Render's https://<service>.onrender.com address.
+      # Set it yourself only for a custom domain (for example https://codelens.example.com).
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: REFRESH_TOKEN_SECRET
+        generateValue: true
+      - key: EXECUTION_PROVIDER
+        value: judge0
+      - key: JUDGE0_BASE_URL
+        value: https://ce.judge0.com
+      - key: AI_PROVIDER
+        value: groq
+      - key: AI_API_KEY
+        sync: false

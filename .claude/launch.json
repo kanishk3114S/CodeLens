@@ -4,20 +4,59 @@
     {
       "name": "codelens-preview",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "client", "run", "preview", "--", "--port", "4173", "--strictPort"],
+      "runtimeArgs": [
+        "--prefix",
+        "client",
+        "run",
+        "preview",
+        "--",
+        "--port",
+        "4173",
+        "--strictPort"
+      ],
       "port": 4173
     },
     {
       "name": "codelens-api",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "server", "run", "dev"],
+      "runtimeArgs": [
+        "--prefix",
+        "server",
+        "run",
+        "dev"
+      ],
       "port": 4000
     },
     {
       "name": "codelens-dev",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "client", "run", "dev", "--", "--port", "5173", "--strictPort"],
+      "runtimeArgs": [
+        "--prefix",
+        "client",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "5173",
+        "--strictPort"
+      ],
       "port": 5173
+    },
+    {
+      "name": "codelens-prod",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "server/dist/server.js"
+      ],
+      "port": 4100,
+      "env": {
+        "NODE_ENV": "production",
+        "SERVE_CLIENT": "true",
+        "PORT": "4100",
+        "CLIENT_ORIGIN": "http://localhost:4100",
+        "DOTENV_CONFIG_PATH": "server/.env",
+        "LOG_LEVEL": "info"
+      }
     }
   ]
 }

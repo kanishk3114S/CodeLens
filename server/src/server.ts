@@ -1,18 +1,29 @@
 import { env, executionConfigured, aiConfigured, aiModel } from './config/env.js';
 import { connectDb, disconnectDb } from './config/db.js';
-import { createApp } from './app.js';
+import { createApp, siteFromEnv } from './app.js';
+import type { SiteFiles } from './site.js';
 import { drainAnalyses } from './services/analysis/pipeline.js';
 import { gracefulShutdown } from './shutdown.js';
 
 async function main() {
+  // check the built client before anything else, so a broken deploy fails at once and says why
+  let site: SiteFiles | null;
+  try {
+    site = siteFromEnv();
+  } catch (err) {
+    console.error(`Client: ${err instanceof Error ? err.message : 'could not be loaded'}`);
+    process.exit(1);
+  }
   try {
     await connectDb();
   } catch (err) {
     console.error(`MongoDB: could not connect (${err instanceof Error ? err.message : 'unknown error'}). Check MONGODB_URI.`);
     process.exit(1);
   }
-  const server = createApp().listen(env.PORT, () => {
+  const server = createApp(site).listen(env.PORT, () => {
     console.info(`CodeLens API listening on http://localhost:${env.PORT}/api/v1`);
+    console.info(`  web client: ${site ? `served from ${site.dir} (${site.appRoutes.length} app routes)` : 'not served here (SERVE_CLIENT is off)'}`);
+    console.info(`  allowed origin: ${env.CLIENT_ORIGIN}`);
     console.info(`  execution: ${executionConfigured ? 'judge0' : 'not configured (runs answer 503)'}`);
     console.info(`  AI review: ${aiConfigured ? `${env.AI_PROVIDER}, ${aiModel}` : 'not configured (reviews answer 503)'}`);
   });

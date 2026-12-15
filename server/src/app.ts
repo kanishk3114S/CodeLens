@@ -2,18 +2,27 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
+import { fileURLToPath } from 'node:url';
 import { appOrigins, env } from './config/env.js';
 import { api } from './routes/index.js';
 import { errorHandler, notFoundHandler } from './middleware/error.js';
 import { requestContext } from './middleware/requestId.js';
 import { globalIpLimiter } from './middleware/rateLimit.js';
+import { DEFAULT_CLIENT_DIST, loadSite, siteHandler, type SiteFiles } from './site.js';
 
-export function createApp() {
+/** The built client to serve on the same origin (SERVE_CLIENT=true), or null when another host serves it. */
+export function siteFromEnv(): SiteFiles | null {
+  return env.SERVE_CLIENT ? loadSite(env.CLIENT_DIST ?? fileURLToPath(DEFAULT_CLIENT_DIST)) : null;
+}
+
+export function createApp(site: SiteFiles | null = null) {
   const app = express();
   app.disable('x-powered-by');
   if (env.TRUST_PROXY) app.set('trust proxy', env.TRUST_PROXY);
 
   app.use(requestContext);
+  // The web pages, with the site's own security headers; /api passes through to the API below.
+  if (site) app.use(siteHandler(site));
   // The API only ever answers JSON: no document it serves may load anything or be framed.
   app.use(
     helmet({

@@ -1,0 +1,13 @@
+{
+  "name": "codelens",
+  "private": true,
+  "description": "CodeLens as one service: the Express API also serves the built web client (see render.yaml).",
+  "scripts": {
+    "install:all": "npm ci --prefix client --include=dev --no-audit --no-fund && npm ci --prefix server --include=dev --ignore-scripts --no-audit --no-fund",
+    "build": "npm run build --prefix client && npm run build --prefix server",
+    "start": "node server/dist/server.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

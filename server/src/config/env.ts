@@ -11,7 +11,11 @@ const schema = z.object({
   MONGODB_URI: z.string().min(1, 'is required (for example mongodb://127.0.0.1:27017/codelens)'),
   JWT_ACCESS_SECRET: z.string().min(32, 'must be at least 32 characters (use a long random value)'),
   REFRESH_TOKEN_SECRET: z.string().min(32, 'must be at least 32 characters (use a long random value)'),
-  CLIENT_ORIGIN: z.string().url().default('http://localhost:5173'),
+  // On Render, RENDER_EXTERNAL_URL (https://<service>.onrender.com) is the origin when this is not set.
+  CLIENT_ORIGIN: z.string().url().default(process.env.RENDER_EXTERNAL_URL || 'http://localhost:5173'),
+  // One-service deployment: this process also serves the built client (client/dist) on the same origin.
+  SERVE_CLIENT: z.preprocess((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v), z.enum(['true', 'false', '']).default('false')).transform((v) => v === 'true'),
+  CLIENT_DIST: optional(z.string()),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
   BCRYPT_COST: z.coerce.number().int().min(10).max(15).default(12),

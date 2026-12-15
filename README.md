@@ -15,7 +15,7 @@ problems and interview prep.
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3557D5?style=flat-square&logo=typescript&logoColor=white)
 ![Express 5](https://img.shields.io/badge/Express-5-172238?style=flat-square&logo=express&logoColor=white)
 ![MongoDB](https://img.shields.io/badge/MongoDB-Mongoose_9-16856B?style=flat-square&logo=mongodb&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-316_server_%2B_18_integration_%2B_26_client-16856B?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-321_server_%2B_18_integration_%2B_26_client-16856B?style=flat-square)
 ![CI](https://github.com/kanishk3114S/CodeLens/actions/workflows/ci.yml/badge.svg)
 
 <br>
@@ -41,6 +41,7 @@ problems and interview prep.
 - [Security](#security)
 - [Project status](#project-status)
 - [Deploying](#deploying)
+  - [On Render, as one service](#on-render-as-one-service)
   - [With Docker Compose](#with-docker-compose)
 
 ## What it does
@@ -274,7 +275,9 @@ At start-up the server checks it and reports only the *names* of invalid variabl
 | `MONGODB_URI` | ✅ | | MongoDB connection string |
 | `JWT_ACCESS_SECRET` | ✅ | | HS256 key for 15-minute access tokens (32+ chars) |
 | `REFRESH_TOKEN_SECRET` | ✅ | | HMAC key for hashing refresh tokens before storage (32+ chars) |
-| `CLIENT_ORIGIN` | | `http://localhost:5173` | The exact browser origin (CORS and Origin check) |
+| `CLIENT_ORIGIN` | | `http://localhost:5173` (on Render: its `RENDER_EXTERNAL_URL`) | The exact browser origin (CORS and Origin check) |
+| `SERVE_CLIENT` | | `false` | `true` makes this server also serve the built client (`client/dist`) on the same origin: the one-service deployment |
+| `CLIENT_DIST` | | `client/dist` next to `server/` | Where the built client is, when `SERVE_CLIENT` is on |
 | `PORT` | | `4000` | |
 | `ACCESS_TOKEN_TTL_SECONDS` | | `900` | |
 | `REFRESH_TOKEN_TTL_DAYS` | | `7` | |
@@ -300,7 +303,7 @@ from structure alone. Nothing is ever faked.
 |---|---|---|
 | `server` | `npm run dev` | API with reload |
 | `server` | `npm run typecheck` · `npm run build` · `npm start` | Type check, compile to `dist/`, run the compiled API |
-| `server` | `npm test` | 316 tests, no database or `.env` needed: complexity corpus (63) and analyzer with its syntax-tree layer (38), HTTP (41), Judge0 adapter (20), Edge Case Lab (19), AI evaluation set (19), scoring calibration (16), optimization (15), Understand (13), AI providers (11 + 13), pipeline (12), version compare (10), benchmarks (8), diff (7), concurrency (5), logging (3), graceful shutdown (3). Providers are stubbed only inside tests |
+| `server` | `npm test` | 321 tests, no database or `.env` needed: complexity corpus (63) and analyzer with its syntax-tree layer (38), HTTP (41), Judge0 adapter (20), Edge Case Lab (19), AI evaluation set (19), scoring calibration (16), optimization (15), Understand (13), AI providers (11 + 13), pipeline (12), version compare (10), benchmarks (8), diff (7), concurrency (5), serving the built site (5), logging (3), graceful shutdown (3). Providers are stubbed only inside tests |
 | `server` | `npm run test:integration` | 18 tests against the MongoDB in `server/.env`, in a separate `codelens_integration_test` database: ownership, idempotent saves, expired and forged tokens, refresh rotation and reuse, logout-all, deletion, history search and date filters, share links (owner only, hashed, exact public fields, rotation, revocation) and versions. Cleans up after itself |
 | `server` | `npm run eval:ai` | Sends four fixed sample programs to the configured model and checks the validated reviews. Needs `AI_API_KEY`; costs API credits |
 | `client` | `npm run dev` | Landing page and app, with the API proxy |
@@ -413,6 +416,7 @@ Every response carries an `X-Request-Id` (a safe id sent by the caller is kept),
 | Complexity analyzer (ast-0.4.0) | ✅ Done. Reads tree-sitter syntax trees; 38 unit tests and a 61-program golden corpus across C++, Python, Java and JavaScript. Against the previous release on 233 inputs, every answer is the same except two corrected space bounds |
 | Share links, Markdown download, print | ✅ Done. Owner-only sharing, public snapshot fields, rotation and revocation covered by integration and HTTP tests |
 | History search and date filters | ✅ Done. Literal, case-insensitive title search and inclusive date ranges with cursor paging, covered by integration tests |
+| One-service deployment (Render) | ✅ Express serves the built site; 5 tests. Run locally as a production build against MongoDB Atlas, Judge0 and Groq: sign-in, a full saved analysis, no CSP errors. Not yet deployed to Render itself |
 | CI and container deployment | ✅ CI runs every check on GitHub Actions. The Dockerfiles, Compose file and Caddyfile are written but have not been built or run here (no Docker on the development machine) |
 | Analysis pipeline and report | ✅ Done. Checked end to end against MongoDB and in the browser, with execution and AI unconfigured |
 | History (save, list, open, update, delete, ownership) | ✅ Done. Covered by the integration tests against MongoDB (`npm run test:integration`) |
@@ -436,6 +440,39 @@ Every response carries an `X-Request-Id` (a safe id sent by the caller is kept),
 > cannot reach; the advisory concerns the `SAFE_FOR_TEMPLATES` option, which Monaco never enables.
 
 ## Deploying
+
+### On Render, as one service
+
+The simplest deployment: one Node process serves the site **and** the API on one origin, which the
+`SameSite=Strict` refresh cookie needs. No Docker, no second host. `render.yaml` describes it.
+
+1. Create a free **MongoDB Atlas** cluster (Render has no MongoDB). Under *Network Access*, allow
+   `0.0.0.0/0`, because Render's free plan has no fixed IP address. Copy the `mongodb+srv://…`
+   connection string.
+2. In Render: **New → Blueprint**, pick this repository. Render reads `render.yaml`, generates both
+   token secrets, and asks for the two values it cannot know:
+   - `MONGODB_URI`: the Atlas connection string;
+   - `AI_API_KEY`: your Groq key (or leave it empty: the AI parts then say *not configured*).
+3. Deploy. The build runs `npm run install:all && npm run build` (client, then server); the service
+   starts with `npm start` and Render waits for `/api/v1/health` before sending traffic.
+
+The site is then at `https://<service>.onrender.com`. `CLIENT_ORIGIN` follows that address on its
+own; set it only if you add a custom domain. What the server does with `SERVE_CLIENT=true`:
+
+- `/` is the landing page; `/login`, `/register`, `/workspace`, `/history` and `/share/…` serve the app
+  (the same routes as `dist/_redirects`); other paths are files from `client/dist`, or a plain 404.
+- Every page carries the site's security headers from `dist/security-headers.json`, the same ones a
+  static host sends. `/api` keeps the API's own stricter headers and `no-store`.
+- Content-hashed files are cached for a year, pages are revalidated on every load.
+- It refuses to start if the client build is missing or incomplete, and says what to run.
+
+On the free plan the service sleeps after about 15 minutes without visits; the next visit waits
+roughly 30–60 seconds while it starts. Analyses running when it sleeps or redeploys get 10 seconds to
+finish. To try the same thing locally: `npm run build` in the repository root, then start
+`node server/dist/server.js` with `SERVE_CLIENT=true`, `NODE_ENV=production`, and `CLIENT_ORIGIN`
+set to the address you open (for example `http://localhost:4000`).
+
+### On a static host plus a separate API
 
 `client/dist` is static, so the web host has to do the routing:
 
