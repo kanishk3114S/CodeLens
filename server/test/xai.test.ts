@@ -181,3 +181,16 @@ test('groq: a Retry-After longer than the server waits ends the request at once'
   await rejectsWith(reviewCode('python', CODE, ctx()), 'ai_rate_limited');
   assert.equal(sent.length, 1);
 });
+
+test('an exhausted quota on 429 fails at once with ai_quota, without retrying (groq and xai)', async () => {
+  for (const [provider, message] of [
+    ['groq', { error: { message: 'You exceeded your current quota', code: 'insufficient_quota' } }],
+    ['xai', { code: 'Some resource has been exhausted', error: 'Your team has either used all available credits or reached its monthly spending limit.' }],
+  ] as const) {
+    const started = Date.now();
+    const sent = fakeFetch([json(429, message), chat(JSON.stringify(reviewOutput()))], provider);
+    await rejectsWith(reviewCode('python', CODE, ctx()), 'ai_quota');
+    assert.equal(sent.length, 1, `${provider}: one request, no retries`);
+    assert.ok(Date.now() - started < 1000, `${provider}: no backoff wait`);
+  }
+});

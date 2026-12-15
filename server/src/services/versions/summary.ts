@@ -64,13 +64,15 @@ export function checkSummary(out: z.infer<typeof diffSummaryOutput>, hunks: Hunk
   };
 }
 
-export async function summarizeDiff(language: LanguageId, hunks: Hunk[]): Promise<DiffSummary> {
+/** `beforeCall` runs once every check has passed, right before the AI request (the AI rate limits). */
+export async function summarizeDiff(language: LanguageId, hunks: Hunk[], beforeCall: () => Promise<void> = async () => {}): Promise<DiffSummary> {
   if (!aiEnabled()) throw notConfigured('The change summary');
   if (!hunks.length) throw new AppError(422, 'no_changes', 'The two versions have the same code, so there is nothing to summarise.');
   const text = unified(hunks);
   if (Buffer.byteLength(text) > MAX_SUMMARY_DIFF_BYTES) {
     throw new AppError(413, 'diff_too_large', `The diff is larger than ${MAX_SUMMARY_DIFF_BYTES / 1024} KB, so it was not summarised.`);
   }
+  await beforeCall();
   const { data, model } = await callStructured({
     schema: diffSummaryOutput,
     system: SYSTEM_PROMPT,

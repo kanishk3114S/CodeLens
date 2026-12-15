@@ -42,6 +42,25 @@ if (!parsed.success) {
 export const env = parsed.data;
 export const isProduction = env.NODE_ENV === 'production';
 
+/** Port `vite preview` serves the built client on (client/package.json, .claude/launch.json). */
+export const VITE_PREVIEW_PORT = 4173;
+
+/**
+ * Browser origins the API answers: CLIENT_ORIGIN, and in development only, the same local host on the
+ * `vite preview` port, so the built site can be tried against a dev API without editing .env. A
+ * production or test API never accepts anything but CLIENT_ORIGIN.
+ */
+export function allowedAppOrigins(nodeEnv: string, clientOrigin: string): ReadonlySet<string> {
+  const origins = new Set([clientOrigin]);
+  if (nodeEnv !== 'development') return origins;
+  const url = new URL(clientOrigin);
+  if (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1')) {
+    origins.add(`http://${url.hostname}:${VITE_PREVIEW_PORT}`);
+  }
+  return origins;
+}
+export const appOrigins = allowedAppOrigins(env.NODE_ENV, env.CLIENT_ORIGIN);
+
 export const executionConfigured = Boolean(env.EXECUTION_PROVIDER === 'judge0' && env.JUDGE0_BASE_URL);
 export const aiConfigured = Boolean(env.AI_PROVIDER && env.AI_API_KEY);
 /** The model every AI request names: AI_MODEL, or the provider's default. */

@@ -155,6 +155,11 @@ export const api = {
       setSession(null);
     }
   },
+  /** Ends every session of this account, on every device (this one too). The session is kept if the request fails. */
+  async logoutAll() {
+    await request<null>('/auth/logout-all', { method: 'POST' });
+    setSession(null);
+  },
   capabilities: (signal?: AbortSignal) => request<Capabilities>('/capabilities', { signal }, { auth: false }),
   execute: (input: Submission, signal?: AbortSignal) =>
     request<{ execution: ExecutionResult; sessionId: string | null }>('/executions', json(input, signal)),
@@ -180,6 +185,8 @@ export const api = {
   session: (id: string, signal?: AbortSignal) =>
     request<{ session: SessionDetail }>(`/sessions/${encodeURIComponent(id)}`, { signal }),
   deleteSession: (id: string) => request<null>(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  renameSession: (id: string, title: string) =>
+    request<{ session: { id: string; title: string } }>(`/sessions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title }) }),
 
   /* ---------------------------------------------------------------- Phase 4 lab */
   understand: (input: { language: LanguageId; code: string; depth: Depth }, signal?: AbortSignal) =>

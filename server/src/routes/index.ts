@@ -5,8 +5,7 @@ import * as sessions from '../controllers/sessions.controller.js';
 import * as lab from '../controllers/lab.controller.js';
 import * as versions from '../controllers/versions.controller.js';
 import { requireAuth } from '../middleware/auth.js';
-import type { RequestHandler } from 'express';
-import { aiDailyLimiter, aiLimiter, aiLimits, analysisLimiter, benchmarkLimiter, executionLimiter, labRunLimiter, pollLimiter } from '../middleware/rateLimit.js';
+import { aiLimits, analysisLimiter, benchmarkLimiter, executionLimiter, labRunLimiter, pollLimiter } from '../middleware/rateLimit.js';
 import { dbReady } from '../config/db.js';
 
 export const api = Router();
@@ -38,13 +37,11 @@ api.post('/optimization/propose', requireAuth, ...aiLimits, lab.propose);
 api.post('/optimization/compare', requireAuth, labRunLimiter, lab.compareAlternative);
 api.post('/benchmarks', requireAuth, benchmarkLimiter, lab.benchmark);
 
-// the AI change summary counts against the AI limit only when it is asked for
-const aiWhenSummarizing: RequestHandler = (req, res, next) =>
-  req.body?.summarize === true ? aiLimiter(req, res, (err?: unknown) => (err ? next(err) : aiDailyLimiter(req, res, next))) : next();
-
 api.get('/versions', requireAuth, versions.list);
 api.post('/versions', requireAuth, analysisLimiter, versions.create);
-api.post('/versions/compare', requireAuth, analysisLimiter, aiWhenSummarizing, versions.compare);
+// The AI summary counts against the AI limits inside the handler, only once the request is valid,
+// both versions are the user's and the diff is small enough to summarise.
+api.post('/versions/compare', requireAuth, analysisLimiter, versions.compare);
 api.get('/versions/:id', requireAuth, versions.get);
 api.patch('/versions/:id', requireAuth, analysisLimiter, versions.update);
 api.delete('/versions/:id', requireAuth, analysisLimiter, versions.remove);

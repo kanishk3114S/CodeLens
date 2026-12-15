@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { authUserId } from '../middleware/auth.js';
+import { consumeAiAllowance } from '../middleware/rateLimit.js';
 import { LANGUAGE_IDS, LIMITS } from '../services/execution/index.js';
 import { compareSavedVersions, createVersion, deleteVersion, getVersion, listVersions, updateVersion } from '../services/versions/versions.service.js';
 import { validate } from '../utils/validate.js';
@@ -60,5 +61,5 @@ const compareBody = z.object({ baseId: objectId, targetId: objectId, summarize: 
 
 export async function compare(req: Request, res: Response) {
   const input = validate(compareBody, req.body);
-  res.json(await compareSavedVersions(authUserId(req), input.baseId, input.targetId, input.summarize));
+  res.json(await compareSavedVersions(authUserId(req), input.baseId, input.targetId, input.summarize, () => consumeAiAllowance(req, res)));
 }

@@ -69,10 +69,68 @@ export function matchBracket(text: string, open: number): number {
   return -1;
 }
 
+/** Offsets of every newline in `text`, ascending. */
+export function newlineOffsets(text: string): Int32Array {
+  let count = 0;
+  for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) count++;
+  const out = new Int32Array(count);
+  let k = 0;
+  for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) out[k++] = i;
+  return out;
+}
+
+// The analyzer asks for many lines of the same text in a row: its newline offsets are kept for the
+// most recent text, so each lookup is a binary search instead of a scan from the start.
+let lastText: string | null = null;
+let lastNewlines: Int32Array = new Int32Array(0);
+
+/** 1-based line of `offset` (the number of newlines before it, plus one). */
 export function lineOf(text: string, offset: number): number {
-  let line = 1;
-  for (let i = 0; i < offset && i < text.length; i++) if (text[i] === '\n') line++;
-  return line;
+  if (text !== lastText) {
+    lastText = text;
+    lastNewlines = newlineOffsets(text);
+  }
+  // count the newlines at positions < offset
+  let lo = 0;
+  let hi = lastNewlines.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (lastNewlines[mid] < offset) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo + 1;
+}
+
+/**
+ * Innermost-interval lookup over [bodyStart, bodyEnd) ranges: for a position, the containing range
+ * with the greatest bodyStart, or null. Among ranges with the same bodyStart the first listed wins
+ * (`ties: 'first'`) or the last (`'last'`). Each position's answer is painted once up front, so every
+ * lookup afterwards is O(1).
+ */
+export function innermostLookup<T extends { bodyStart: number; bodyEnd: number }>(
+  items: T[],
+  length: number,
+  ties: 'first' | 'last' = 'first',
+): (pos: number) => T | null {
+  const owner = new Int32Array(length + 1).fill(-1);
+  // ascending bodyStart; among equal starts the winner is painted last
+  const order = items.map((_, i) => i).sort((a, b) => items[a].bodyStart - items[b].bodyStart || (ties === 'first' ? b - a : a - b));
+  for (const i of order) {
+    const from = Math.max(0, items[i].bodyStart);
+    const to = Math.min(length + 1, items[i].bodyEnd);
+    if (from < to) owner.fill(i, from, to);
+  }
+  return (pos: number) => {
+    if (pos >= 0 && pos <= length && Number.isInteger(pos)) {
+      const i = owner[pos];
+      return i === -1 ? null : items[i];
+    }
+    let best: T | null = null;
+    for (const it of items) {
+      if (pos >= it.bodyStart && pos < it.bodyEnd && (!best || it.bodyStart > best.bodyStart || (ties === 'last' && it.bodyStart === best.bodyStart))) best = it;
+    }
+    return best;
+  };
 }
 
 export function balanced(text: string): boolean {

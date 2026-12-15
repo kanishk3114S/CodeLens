@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useId, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
+import { useAuth } from '../auth';
 import type { ExecutionStatus, LanguageId, SessionSummary } from '../types';
 
 const LANGUAGE_LABEL: Record<LanguageId, string> = { cpp: 'C++', python: 'Python', java: 'Java', javascript: 'JavaScript' };
@@ -13,6 +14,84 @@ const STATUS_LABEL: Record<ExecutionStatus, string> = {
   internal_error: 'Service error',
 };
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const TITLE_MAX = 120; // the API's limit (PATCH /sessions/:id)
+
+function titleError(title: string): string | null {
+  const t = title.trim();
+  if (!t) return 'Enter a title.';
+  if (t.length > TITLE_MAX) return `Use ${TITLE_MAX} characters or fewer.`;
+  return null;
+}
+
+/** A session's title, edited in place: Enter or Save keeps it, Escape or Cancel drops the change. */
+function RenameForm({ session, onDone }: { session: SessionSummary; onDone: (title: string | null) => void }) {
+  const [value, setValue] = useState(session.title);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const errorId = useId();
+
+  useEffect(() => {
+    input.current?.focus();
+    input.current?.select();
+  }, []);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const problem = titleError(value);
+    if (problem) return setError(problem);
+    const title = value.trim();
+    if (title === session.title) return onDone(null);
+    setSaving(true);
+    setError(null);
+    try {
+      const r = await api.renameSession(session.id, title);
+      onDone(r.session.title);
+    } catch (err) {
+      setError((err as Error).message);
+      setSaving(false);
+    }
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape' && !saving) {
+      e.preventDefault();
+      onDone(null);
+    }
+  };
+
+  return (
+    <form className="history__rename" onSubmit={submit} noValidate>
+      <div className="history__rename-row">
+        <input
+          ref={input}
+          className="input"
+          value={value}
+          maxLength={TITLE_MAX}
+          onChange={(e) => {
+            setValue(e.target.value);
+            if (error) setError(null);
+          }}
+          onKeyDown={onKeyDown}
+          disabled={saving}
+          aria-label={`New title for ${session.title}`}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+        />
+        <button className="btn btn--primary btn--sm" type="submit" disabled={saving}>
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+        <button className="btn btn--secondary btn--sm" type="button" onClick={() => onDone(null)} disabled={saving}>
+          Cancel
+        </button>
+      </div>
+      {error && (
+        <p className="small history__rename-error" id={errorId} role="alert">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
 
 export default function HistoryPage() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
@@ -21,8 +100,12 @@ export default function HistoryPage() {
   const [state, setState] = useState<'loading' | 'ready' | 'error' | 'more'>('loading');
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const filterId = useId();
+  const { logoutAll } = useAuth();
+  const navigate = useNavigate();
 
   // the first page, again whenever the filter changes; a stale response is dropped by the abort
   useEffect(() => {
@@ -68,6 +151,34 @@ export default function HistoryPage() {
       setError((err as Error).message);
     } finally {
       setDeleting(null);
+    }
+  };
+
+  // After a rename closes, focus goes back to that row's Rename button (once it is enabled again),
+  // so keyboard users keep their place.
+  const returnFocusTo = useRef<string | null>(null);
+  useEffect(() => {
+    if (renaming !== null || !returnFocusTo.current) return;
+    document.getElementById(`rename-${returnFocusTo.current}`)?.focus();
+    returnFocusTo.current = null;
+  }, [renaming]);
+
+  const finishRename = (id: string, title: string | null) => {
+    if (title !== null) setSessions((s) => s.map((x) => (x.id === id ? { ...x, title } : x)));
+    returnFocusTo.current = id;
+    setRenaming(null);
+  };
+
+  const signOutEverywhere = async () => {
+    if (!window.confirm('Sign out of CodeLens on every device, including this one?')) return;
+    setSigningOut(true);
+    setError(null);
+    try {
+      await logoutAll();
+      navigate('/login', { replace: true });
+    } catch (err) {
+      setError((err as Error).message);
+      setSigningOut(false);
     }
   };
 
@@ -141,9 +252,13 @@ export default function HistoryPage() {
           {sessions.map((s) => (
             <li key={s.id} className="history__item">
               <div className="history__main">
-                <Link className="history__title" to={`/workspace?session=${encodeURIComponent(s.id)}`}>
-                  {s.title}
-                </Link>
+                {renaming === s.id ? (
+                  <RenameForm session={s} onDone={(title) => finishRename(s.id, title)} />
+                ) : (
+                  <Link className="history__title" to={`/workspace?session=${encodeURIComponent(s.id)}`}>
+                    {s.title}
+                  </Link>
+                )}
                 <div className="history__meta">
                   <span className="chip chip--muted">{LANGUAGE_LABEL[s.language]}</span>
                   <time dateTime={s.createdAt}>{dateFormat.format(new Date(s.createdAt))}</time>
@@ -180,6 +295,16 @@ export default function HistoryPage() {
                   Open
                 </Link>
                 <button
+                  id={`rename-${s.id}`}
+                  className="btn btn--secondary btn--sm"
+                  type="button"
+                  onClick={() => setRenaming(s.id)}
+                  disabled={renaming === s.id || deleting === s.id}
+                  aria-label={`Rename ${s.title}`}
+                >
+                  Rename
+                </button>
+                <button
                   className="btn btn--secondary btn--sm btn--danger"
                   type="button"
                   onClick={() => remove(s)}
@@ -201,6 +326,19 @@ export default function HistoryPage() {
           </button>
         </div>
       )}
+
+      {/* a div, not a section: the landing kit styles every main > section as a full-screen panel */}
+      <div className="history__account" role="group" aria-labelledby="account-heading">
+        <div>
+          <h2 className="history__account-title" id="account-heading">
+            Signed in somewhere else?
+          </h2>
+          <p className="small muted">Ends your session on every device and browser, this one included.</p>
+        </div>
+        <button className="btn btn--secondary btn--sm btn--danger" type="button" onClick={signOutEverywhere} disabled={signingOut}>
+          {signingOut ? 'Signing out…' : 'Sign out of all devices'}
+        </button>
+      </div>
     </main>
   );
 }

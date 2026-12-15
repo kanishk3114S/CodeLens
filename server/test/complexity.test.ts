@@ -159,7 +159,7 @@ test('2D DP table is O(n²) space', () => {
   assert.ok(r.patterns.some((p) => p.name === 'Dynamic programming'));
 });
 
-test('a 64 KB submission is analysed in well under two seconds', () => {
+test('a 64 KB submission is analysed in well under a second', (ctx) => {
   const unit = `int f_X(vector<int>& a) { int s = 0; for (int i = 0; i < a.size(); i++) { for (int j = 0; j < i; j++) s += a[j]; } return s; }\n`;
   let code = '';
   for (let k = 0; Buffer.byteLength(code) + unit.length < 64 * 1024; k++) code += unit.replace('X', String(k));
@@ -171,7 +171,47 @@ test('a 64 KB submission is analysed in well under two seconds', () => {
     best = Math.min(best, performance.now() - started);
     assert.equal(r.timeComplexity.value, 'O(n²)');
   }
-  assert.ok(best < 2000, `took ${Math.round(best)} ms`);
+  // ~80 ms on its own and 200-500 ms with every test file running in parallel; the old per-function
+  // scans took over 3 s here, so the limit still catches that coming back
+  ctx.diagnostic(`best of three: ${Math.round(best)} ms`);
+  assert.ok(best < 1000, `took ${Math.round(best)} ms`);
+});
+
+test('a 64 KB program of mutually calling functions is analysed quickly and reports the cycle', (ctx) => {
+  let code = '';
+  for (let k = 0; code.length < 60 * 1024; k++) code += `int g_${k}(int n) { int s = 0; for (int i = 0; i < n; i++) s += i; return n ? s + g_${k + 1}(n - 1) : s; }\n`;
+  code += 'int g_ping(int n) { return n ? g_pong(n - 1) : 0; }\nint g_pong(int n) { return n ? g_ping(n - 1) : 1; }\nint main() { return g_0(3) + g_ping(4); }\n';
+  let best = Infinity;
+  let r = t('cpp', code);
+  for (let i = 0; i < 3; i++) {
+    const started = performance.now();
+    r = t('cpp', code);
+    best = Math.min(best, performance.now() - started);
+  }
+  assert.ok(r.limitations.some((l) => l.includes('g_ping and g_pong call each other')));
+  ctx.diagnostic(`best of three: ${Math.round(best)} ms`);
+  assert.ok(best < 1000, `took ${Math.round(best)} ms`);
+});
+
+test('lineOf counts the newlines before an offset, for any text and offset', async () => {
+  const { lineOf, innermostLookup } = await import('../src/services/complexity/source.js');
+  const naive = (text: string, offset: number) => {
+    let line = 1;
+    for (let i = 0; i < offset && i < text.length; i++) if (text[i] === '\n') line++;
+    return line;
+  };
+  for (const text of ['', 'abc', '\n', 'a\nb\n\nc', '\n\nx\n', 'line1\r\nline2\n']) {
+    for (let o = -2; o <= text.length + 2; o++) assert.equal(lineOf(text, o), naive(text, o), `${JSON.stringify(text)} @ ${o}`);
+  }
+  // innermost range: greatest bodyStart, the first listed among equals, null outside every range
+  const items = [{ id: 'outer', bodyStart: 0, bodyEnd: 20 }, { id: 'a', bodyStart: 5, bodyEnd: 10 }, { id: 'b', bodyStart: 5, bodyEnd: 15 }, { id: 'tail', bodyStart: 18, bodyEnd: 25 }];
+  const find = innermostLookup(items, 30);
+  assert.equal(find(2)?.id, 'outer');
+  assert.equal(find(7)?.id, 'a');
+  assert.equal(find(12)?.id, 'b');
+  assert.equal(find(19)?.id, 'tail');
+  assert.equal(find(26), null);
+  assert.equal(find(-1), null);
 });
 
 // ---------------------------------------------------------------- Phase 2: required cases and compositions

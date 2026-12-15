@@ -8,10 +8,22 @@
 // Run after the build: writes dist/_headers (the format Netlify and Cloudflare Pages read) and
 // dist/security-headers.json (for any other host). `vite preview` serves the same headers, so the
 // policy is exercised before deploying.
+//
+// It also writes dist/_redirects: the app's client-side routes are served app.html (a 200 rewrite,
+// the URL stays). Those hosts apply a rule only when no file matches the path, so static files keep
+// being served as they are, and /api is never rewritten.
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+
+/** Paths the React app (app.html) handles, each with its sub-paths. vite.config.ts uses the same list. */
+export const APP_ROUTES = ['/login', '/register', '/workspace', '/history'];
+
+/** The dist/_redirects rules: each app route and its sub-paths rewrite to /app.html with status 200. */
+export function redirectRules() {
+  return APP_ROUTES.flatMap((route) => [`${route} /app.html 200`, `${route}/* /app.html 200`]);
+}
 
 const INLINE_SCRIPT = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g;
 
@@ -62,5 +74,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const lines = ['/*', ...Object.entries(headers).map(([k, v]) => `  ${k}: ${v}`)];
   writeFileSync(join(dist, '_headers'), `${lines.join('\n')}\n`);
   writeFileSync(join(dist, 'security-headers.json'), `${JSON.stringify(headers, null, 2)}\n`);
-  console.log(`security headers: dist/_headers and dist/security-headers.json (${inlineScriptHashes([join(dist, 'index.html'), join(dist, 'app.html')]).length} inline script hashes)`);
+  writeFileSync(join(dist, '_redirects'), `${redirectRules().join('\n')}\n`);
+  console.log(`security headers and routes: dist/_headers, dist/security-headers.json and dist/_redirects (${inlineScriptHashes([join(dist, 'index.html'), join(dist, 'app.html')]).length} inline script hashes)`);
 }

@@ -252,3 +252,16 @@ test('hardening: NoSQL operators in place of strings are refused before the data
   const r = await post('/auth/login', { email: { $ne: null }, password: { $ne: null } });
   assert.equal(r.status, 400);
 });
+
+test('origins: only a development API also accepts the local vite preview origin', async () => {
+  const { allowedAppOrigins } = await import('../src/config/env.js');
+  assert.deepEqual([...allowedAppOrigins('development', 'http://localhost:5173')], ['http://localhost:5173', 'http://localhost:4173']);
+  assert.deepEqual([...allowedAppOrigins('development', 'http://127.0.0.1:5173')], ['http://127.0.0.1:5173', 'http://127.0.0.1:4173']);
+  assert.deepEqual([...allowedAppOrigins('production', 'https://codelens.example')], ['https://codelens.example']);
+  assert.deepEqual([...allowedAppOrigins('production', 'http://localhost:5173')], ['http://localhost:5173']);
+  assert.deepEqual([...allowedAppOrigins('test', 'http://localhost:5173')], ['http://localhost:5173']);
+  assert.deepEqual([...allowedAppOrigins('development', 'https://staging.codelens.example')], ['https://staging.codelens.example']);
+  // this test API is not development: the preview origin is refused like any other
+  const r = await post('/auth/refresh', {}, { Origin: 'http://localhost:4173' });
+  assert.equal(r.status, 403);
+});

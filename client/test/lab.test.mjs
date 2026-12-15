@@ -116,6 +116,34 @@ test('safe highlight: Monaco-shaped markup passes, anything else falls back to p
   ]) assert.equal(safeHighlightHtml(bad), null, bad);
 });
 
+test('safe highlight: only colour and font formatting styles pass, never layout or overlay properties', async () => {
+  const { safeHighlightHtml } = await import('../src/app/report/safeHtml.ts');
+  // exactly what Monaco's colorizer emits
+  for (const style of [
+    'color: #93a8ff;',
+    'color: #93A8FF;font-style: italic;font-weight: bold;text-decoration: underline line-through;',
+    'color: rgb(10, 20, 30); background-color: #fff',
+    'color: tomato',
+  ]) {
+    const html = `<span style="${style}">x</span>`;
+    assert.equal(safeHighlightHtml(html), html, style);
+  }
+  for (const style of [
+    'position: fixed; top: 0; left: 0; width: 100vw; height: 100vh',
+    'color: red; position: absolute',
+    'z-index: 9999',
+    'display: block',
+    'opacity: 0',
+    'font-size: 500px',
+    'color: red; margin-top: -9999px',
+    'background: red',
+    'background-color: url(https://evil.example/x)',
+    'color: var(--x)',
+    'font-weight: bold !important',
+    'color',
+  ]) assert.equal(safeHighlightHtml(`<span style="${style}">x</span>`), null, style);
+});
+
 test('security headers: the policy allows only this origin and hashed inline scripts', async () => {
   const { securityHeaders } = await import('../scripts/security-headers.mjs');
   const h = securityHeaders(new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
@@ -126,4 +154,16 @@ test('security headers: the policy allows only this origin and hashed inline scr
   assert.match(csp, /object-src 'none'/);
   assert.equal(h['X-Frame-Options'], 'DENY');
   assert.ok(h['Strict-Transport-Security']);
+});
+
+test('redirects: every app route and its sub-paths rewrite to app.html with 200; /api is never touched', async () => {
+  const { APP_ROUTES, redirectRules } = await import('../scripts/security-headers.mjs');
+  const rules = redirectRules();
+  assert.deepEqual(APP_ROUTES, ['/login', '/register', '/workspace', '/history']);
+  for (const route of APP_ROUTES) {
+    assert.ok(rules.includes(`${route} /app.html 200`), route);
+    assert.ok(rules.includes(`${route}/* /app.html 200`), `${route}/*`);
+  }
+  assert.equal(rules.length, APP_ROUTES.length * 2);
+  assert.ok(rules.every((r) => !r.startsWith('/api') && !r.startsWith('/*') && !r.startsWith('/ ')), 'no catch-all, no API rule');
 });

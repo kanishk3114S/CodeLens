@@ -13,6 +13,8 @@ interface AuthValue {
   login: (input: { email: string; password: string }) => Promise<void>;
   register: (input: { name: string; email: string; password: string }) => Promise<void>;
   logout: () => Promise<void>;
+  /** Signs out every device, this one included. */
+  logoutAll: () => Promise<void>;
   retry: () => void;
 }
 
@@ -62,14 +64,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     await api.logout();
   }, []);
+  const logoutAll = useCallback(async () => {
+    await api.logoutAll();
+  }, []);
   const retry = useCallback(() => {
     setStatus('checking');
     setAttempt((n) => n + 1);
   }, []);
 
   const value = useMemo(
-    () => ({ status, user, error, login, register, logout, retry }),
-    [status, user, error, login, register, logout, retry],
+    () => ({ status, user, error, login, register, logout, logoutAll, retry }),
+    [status, user, error, login, register, logout, logoutAll, retry],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

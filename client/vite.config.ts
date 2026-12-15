@@ -2,7 +2,7 @@ import { defineConfig, type Connect, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath } from 'node:url';
-import { securityHeaders } from './scripts/security-headers.mjs';
+import { APP_ROUTES, securityHeaders } from './scripts/security-headers.mjs';
 
 // Two pages. index.html is the landing page: React renders it to HTML at build time
 // (scripts/prerender.mjs) and the design kit's scripts drive it, so the build drops its React entry
@@ -19,9 +19,9 @@ function staticLanding(): Plugin {
   };
 }
 
-// The app's routes are served app.html by the dev and preview servers (a production host needs
-// the same rewrite: see README). Everything else, the landing page included, is served as usual.
-const APP_ROUTES = ['/login', '/register', '/workspace', '/history'];
+// The app's routes are served app.html by the dev and preview servers. A production host needs the
+// same rewrite: the build writes it to dist/_redirects (see README). Everything else, the landing
+// page included, is served as usual.
 const isAppRoute = (url = '') => {
   const path = url.split('?')[0].split('#')[0];
   return APP_ROUTES.some((route) => path === route || path.startsWith(`${route}/`));

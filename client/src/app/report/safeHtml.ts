@@ -4,16 +4,37 @@
  * Monaco's colorizer escapes the text it highlights, and its output only ever contains <div>, <span>
  * (with a class or an inline colour style) and <br/>. Excerpts can hold text quoted by the AI, so
  * instead of trusting that, the markup is checked against exactly that shape: any other tag, any
- * other attribute, an unescaped "<", or a style that could load something makes the caller fall back
+ * other attribute, an unescaped "<", or a style beyond colour and font formatting makes the caller fall back
  * to plain text. Pure module with no imports: the client tests import it directly.
  */
 
 const TAG = /<\/?([a-zA-Z0-9]+)((?:\s+[a-zA-Z-]+="[^"<>]*")*)\s*\/?>/g;
 const ATTR = /\s+([a-zA-Z-]+)="([^"<>]*)"/g;
 const ALLOWED_TAGS = new Set(['div', 'span', 'br']);
-// Monaco's inline styles are colours and font styles only; nothing that fetches or runs anything.
-const SAFE_STYLE = /^[a-zA-Z0-9#:;,.%()\s-]*$/;
-const UNSAFE_STYLE = /url\s*\(|expression\s*\(|image|import|@|\\/i;
+// Monaco's inline styles are a colour plus font style, weight and decoration. Each declaration must
+// be one of these formatting properties with a plain value: nothing that positions, sizes, overlays
+// or fetches anything.
+const COLOR = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|rgba?\(\s*[\d.]+%?\s*,\s*[\d.]+%?\s*,\s*[\d.]+%?\s*(,\s*[\d.]+%?\s*)?\)|[a-z]{3,20})$/i;
+const STYLE_VALUES: Record<string, RegExp> = {
+  color: COLOR,
+  'background-color': COLOR,
+  'font-style': /^(normal|italic|oblique)$/i,
+  'font-weight': /^(normal|bold|bolder|lighter|[1-9]00)$/i,
+  'text-decoration': /^(none|underline|line-through|overline)(\s+(underline|line-through|overline))*$/i,
+};
+
+function safeStyle(style: string): boolean {
+  for (const declaration of style.split(';')) {
+    if (!declaration.trim()) continue;
+    const colon = declaration.indexOf(':');
+    if (colon === -1) return false;
+    const property = declaration.slice(0, colon).trim().toLowerCase();
+    const value = declaration.slice(colon + 1).trim();
+    const allowed = STYLE_VALUES[property];
+    if (!allowed || !allowed.test(value)) return false;
+  }
+  return true;
+}
 
 /** The markup when it is exactly highlighted, escaped text; null otherwise. */
 export function safeHighlightHtml(html: string): string | null {
@@ -25,7 +46,7 @@ export function safeHighlightHtml(html: string): string | null {
       if (a === 'class') {
         if (!/^[a-zA-Z0-9_\s-]*$/.test(value)) ok = false;
       } else if (a === 'style') {
-        if (!SAFE_STYLE.test(value) || UNSAFE_STYLE.test(value)) ok = false;
+        if (!safeStyle(value)) ok = false;
       } else ok = false;
     }
     return '';

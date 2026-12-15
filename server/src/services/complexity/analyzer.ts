@@ -1,4 +1,4 @@
-import { balanced, familyOf, lineOf, matchBracket, pythonBlockEnd, stripCommentsAndStrings, type Family } from './source.js';
+import { balanced, familyOf, innermostLookup, lineOf, matchBracket, pythonBlockEnd, stripCommentsAndStrings, type Family } from './source.js';
 import { cmp, format, LOG, max, mul, N, NLOGN, ONE, SQRT, type Term } from './terms.js';
 
 /**
@@ -261,14 +261,13 @@ function makeLoop(text: string, start: number, bodyStart: number, bodyEnd: numbe
   };
 }
 
-function nest(loops: Loop[]): void {
+function nest(loops: Loop[], length: number): void {
   loops.sort((a, b) => a.start - b.start || b.bodyEnd - a.bodyEnd);
+  // A loop's parent is the loop whose body holds its keyword with the greatest bodyStart (the last
+  // listed among equals). A loop's keyword always precedes its own body, so it is never its own parent.
+  const enclosing = innermostLookup(loops, length, 'last');
   for (const loop of loops) {
-    let best: Loop | null = null;
-    for (const other of loops) {
-      if (other === loop) continue;
-      if (loop.start >= other.bodyStart && loop.start < other.bodyEnd && (!best || other.bodyStart >= best.bodyStart)) best = other;
-    }
+    const best = enclosing(loop.start);
     loop.parent = best;
     best?.children.push(loop);
   }
@@ -532,7 +531,7 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
 
   // Loops, their nesting and their iteration factors
   const loops = family === 'python' ? findLoopsPython(text) : findLoopsC(text, language);
-  nest(loops);
+  nest(loops, text.length);
   for (const loop of loops) classifyLoop(loop, family, patterns);
 
   // Sliding window: an inner while that only ever advances a pointer declared outside the outer loop
@@ -583,27 +582,40 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
     confidence.value = lower(confidence.value, c);
   };
 
-  const fnOf = (pos: number): Fn | null => {
-    let best: Fn | null = null;
-    for (const f of fns) if (pos >= f.bodyStart && pos < f.bodyEnd && (!best || f.bodyStart > best.bodyStart)) best = f;
-    return best;
-  };
-  const innermostLoop = (pos: number): Loop | null => {
-    let best: Loop | null = null;
-    for (const l of loops) if (pos >= l.bodyStart && pos < l.bodyEnd && (!best || l.bodyStart > best.bodyStart)) best = l;
-    return best;
-  };
+  // The innermost function or loop around a position: O(1) lookups, painted once.
+  const fnOf = innermostLookup(fns, text.length);
+  const innermostLoop = innermostLookup(loops, text.length);
 
-  // User-function calls (other than self-calls), by position
-  const userCalls: Array<{ pos: number; fn: Fn }> = [];
-  for (const f of fns) {
-    const re = new RegExp(`(?<![\\w$.])(?:this\\.|self\\.)?${reEscape(f.name)}\\s*\\(`, 'g');
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(text))) {
-      if (m.index === f.start || (m.index >= f.start && m.index < f.bodyStart)) continue; // the definition
-      userCalls.push({ pos: m.index, fn: f });
+  // One pass over every identifier in the code finds both every mention of a user function (for
+  // reachability, below) and every call to one: a name not preceded by [\w$.] (or preceded by this. /
+  // self. that is not), followed by optional whitespace and "(". A call's position is the start of
+  // its this. / self. prefix when there is one.
+  const fnIndex = new Map<Fn, number>(fns.map((f, i) => [f, i]));
+  const byName = new Map<string, Fn[]>();
+  for (const f of fns) byName.set(f.name, [...(byName.get(f.name) ?? []), f]);
+  const NOT_BEFORE = /[\w$.]/;
+  const mentions: Array<{ at: number; targets: Fn[] }> = [];
+  const callSites: Array<{ pos: number; fn: Fn }> = [];
+  for (const r of text.matchAll(/[A-Za-z_$][\w$]*/g)) {
+    const targets = byName.get(r[0]);
+    if (!targets) continue;
+    const at = r.index ?? 0;
+    mentions.push({ at, targets });
+    let after = at + r[0].length;
+    while (after < text.length && /\s/.test(text[after])) after++;
+    if (text[after] !== '(') continue;
+    let pos = at;
+    const prefix = text.slice(Math.max(0, at - 5), at);
+    if ((prefix === 'this.' || prefix === 'self.') && at >= 5) pos = at - 5;
+    else if (at > 0 && NOT_BEFORE.test(text[at - 1])) continue;
+    if (pos > 0 && NOT_BEFORE.test(text[pos - 1])) continue;
+    for (const f of targets) {
+      if (pos === f.start || (pos >= f.start && pos < f.bodyStart)) continue; // the definition
+      callSites.push({ pos, fn: f });
     }
   }
+  // User-function calls (other than self-calls), by function then position
+  const userCalls = callSites.sort((a, b) => fnIndex.get(a.fn)! - fnIndex.get(b.fn)! || a.pos - b.pos);
 
   // Recursion shape per function
   const recursion = new Map<Fn, { time: (body: Term) => Term | null; stack: Term; conf: Confidence; note: string }>();
@@ -714,13 +726,14 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
     recursion.set(f, { time: () => ({ p: 0, l: 0, exp: base }), stack: N, conf: 'medium', note: `${f.name} makes ${k} recursive calls per invocation without memoisation` });
   }
 
-  // Mutual recursion is not modelled
+  // Mutual recursion is not modelled. callGraph.get(f) holds every function called anywhere in f's body.
+  const callGraph = new Map<Fn, Set<Fn>>(fns.map((f) => [f, new Set<Fn>()]));
+  for (const c of userCalls) for (const f of fns) if (c.pos >= f.bodyStart && c.pos < f.bodyEnd) callGraph.get(f)!.add(c.fn);
   for (const f of fns) {
-    for (const g of fns) {
+    const callees = [...callGraph.get(f)!].sort((a, b) => fnIndex.get(a)! - fnIndex.get(b)!);
+    for (const g of callees) {
       if (f === g) continue;
-      const fCallsG = userCalls.some((c) => c.fn === g && c.pos >= f.bodyStart && c.pos < f.bodyEnd);
-      const gCallsF = userCalls.some((c) => c.fn === f && c.pos >= g.bodyStart && c.pos < g.bodyEnd);
-      if (fCallsG && gCallsF && f.name < g.name) {
+      if (callGraph.get(g)!.has(f) && f.name < g.name) {
         limitations.push(`${f.name} and ${g.name} call each other (mutual recursion), which this analyzer does not model.`);
         unsupported.push(`${f.name} and ${g.name} call each other (mutual recursion), so their combined recurrence is not modelled.`);
         if (!recursiveNames.includes(f.name)) recursiveNames.push(f.name);
@@ -735,17 +748,36 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
   const fnCost = new Map<Fn, Term | null>();
   const visiting = new Set<Fn>();
 
+  // Loops, costed calls and user calls grouped by the function they sit in (null: top level), each in
+  // its original order, so a region only looks at its own function's items.
+  const byOwner = <T>(items: T[], posOf: (x: T) => number): Map<Fn | null, T[]> => {
+    const out = new Map<Fn | null, T[]>();
+    for (const x of items) {
+      const owner = fnOf(posOf(x));
+      const list = out.get(owner);
+      if (list) list.push(x);
+      else out.set(owner, [x]);
+    }
+    return out;
+  };
+  const loopsByOwner = byOwner(loops, (l) => l.start);
+  const callCostsByOwner = byOwner(callCosts, (c) => c.pos);
+  const userCallsByOwner = byOwner(userCalls, (c) => c.pos);
+
   const regionCost = (start: number, end: number, owner: Fn | null): Term | null => {
     // work inside [start, end) that is not inside a nested loop of the region
     let cost: Term | null = ONE;
-    const directLoops = loops.filter((l) => l.start >= start && l.start < end && fnOf(l.start) === owner && (!l.parent || l.parent.start < start || l.parent.start >= end || fnOf(l.parent.start) !== owner));
+    const directLoops = (loopsByOwner.get(owner) ?? []).filter(
+      (l) => l.start >= start && l.start < end && (!l.parent || l.parent.start < start || l.parent.start >= end || fnOf(l.parent.start) !== owner),
+    );
     for (const l of directLoops) {
       const c = loopCost(l, owner);
       cost = c === null || cost === null ? null : max(cost, c);
     }
-    const inside = (pos: number) => pos >= start && pos < end && fnOf(pos) === owner && !directLoops.some((l) => pos >= l.start && pos < l.bodyEnd);
-    for (const c of callCosts) if (inside(c.pos) && cost !== null) cost = max(cost, c.term);
-    for (const c of userCalls) {
+    // (every item below already sits in `owner`)
+    const inside = (pos: number) => pos >= start && pos < end && !directLoops.some((l) => pos >= l.start && pos < l.bodyEnd);
+    for (const c of callCostsByOwner.get(owner) ?? []) if (inside(c.pos) && cost !== null) cost = max(cost, c.term);
+    for (const c of userCallsByOwner.get(owner) ?? []) {
       if (!inside(c.pos) || c.fn === owner) continue;
       const callee = costOfFn(c.fn);
       cost = callee === null || cost === null ? null : max(cost, callee);
@@ -777,12 +809,7 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
   // followed too.
   // Who mentions each function: one pass over every identifier in the code.
   const mentionedIn = new Map<Fn, Set<Fn | null>>(fns.map((f) => [f, new Set<Fn | null>()]));
-  const byName = new Map<string, Fn[]>();
-  for (const f of fns) byName.set(f.name, [...(byName.get(f.name) ?? []), f]);
-  for (const r of text.matchAll(/[A-Za-z_$][\w$]*/g)) {
-    const targets = byName.get(r[0]);
-    if (!targets) continue;
-    const at = r.index ?? 0;
+  for (const { at, targets } of mentions) {
     const owner = fnOf(at);
     for (const to of targets) {
       if (at >= to.start && at < to.bodyStart) continue; // its own definition
@@ -790,8 +817,11 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
     }
   }
   const refersTo = (from: Fn | null, to: Fn): boolean => mentionedIn.get(to)!.has(from);
+  // the same relation read the other way: who each function (or top-level code, null) mentions, in fns order
+  const mentionsBy = new Map<Fn | null, Fn[]>();
+  for (const to of fns) for (const from of mentionedIn.get(to)!) mentionsBy.set(from, [...(mentionsBy.get(from) ?? []), to]);
   const referencedByOther = new Set<Fn>();
-  for (const f of fns) for (const g of fns) if (f !== g && refersTo(g, f)) referencedByOther.add(f);
+  for (const [from, tos] of mentionsBy) if (from) for (const to of tos) if (to !== from) referencedByOther.add(to);
   const entries = fns.filter((f) => /^main$/i.test(f.name) || refersTo(null, f));
   const roots = entries.length ? entries : fns.filter((f) => !referencedByOther.has(f));
   const reachable = new Set<Fn>();
@@ -800,7 +830,7 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
     const f = queue.pop()!;
     if (reachable.has(f)) continue;
     reachable.add(f);
-    for (const g of fns) if (g !== f && !reachable.has(g) && refersTo(f, g)) queue.push(g);
+    for (const g of mentionsBy.get(f) ?? []) if (g !== f && !reachable.has(g)) queue.push(g);
   }
   const unreachable = fns.filter((f) => !reachable.has(f));
   if (unreachable.length) {

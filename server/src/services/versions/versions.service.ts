@@ -217,6 +217,8 @@ export async function compareSavedVersions(
   baseId: string,
   targetId: string,
   summarize: boolean,
+  /** Called right before the AI summary's request (the AI rate limits); a rejection fails only the summary. */
+  beforeSummary: () => Promise<void> = async () => {},
 ): Promise<{ comparison: VersionComparison; summary: { status: 'not_requested' | 'completed' | 'failed'; data: DiffSummary | null; error: { code: string; message: string } | null } }> {
   if (baseId === targetId) throw new AppError(400, 'invalid_request', 'Choose two different versions to compare.');
   const [a, b] = await Promise.all([owned(userId, baseId), owned(userId, targetId)]);
@@ -237,7 +239,7 @@ export async function compareSavedVersions(
     return { comparison, summary: { status: 'failed', data: null, error: { code: 'diff_too_large', message: 'The two versions differ too much to diff and summarise.' } } };
   }
   try {
-    return { comparison, summary: { status: 'completed', data: await summarizeDiff(a.language as LanguageId, comparison.diff.hunks), error: null } };
+    return { comparison, summary: { status: 'completed', data: await summarizeDiff(a.language as LanguageId, comparison.diff.hunks, beforeSummary), error: null } };
   } catch (err) {
     if (err instanceof AppError) return { comparison, summary: { status: 'failed', data: null, error: { code: err.code, message: err.message } } };
     throw err;

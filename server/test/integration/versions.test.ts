@@ -66,7 +66,7 @@ async function call(path: string, init: RequestInit & { token?: string } = {}) {
   if (init.token) headers.set('Authorization', `Bearer ${init.token}`);
   const res = await fetch(`${base}${path}`, { ...init, headers });
   const text = await res.text();
-  return { status: res.status, body: text ? JSON.parse(text) : null };
+  return { status: res.status, body: text ? JSON.parse(text) : null, headers: res.headers };
 }
 
 async function register(): Promise<{ token: string }> {
@@ -134,6 +134,52 @@ test('versions: compare reports the diff and the complexity improvement; no AI s
   const s = await call('/versions/compare', { method: 'POST', token: a.token, body: JSON.stringify({ baseId: v1, targetId: v2, summarize: true }) });
   assert.equal(s.body.summary.status, 'failed');
   assert.equal(s.body.summary.error.code, 'ai_unconfigured');
+});
+
+test('versions: compare counts against the AI limits only when an AI summary is actually requested from the provider', async () => {
+  const { setXaiFetchForTests } = await import('../../src/services/ai/structured.js');
+  // the hourly (w=3600) and daily (w=86400) AI limits announce themselves when they count a request
+  const countedByAi = (r: { headers: Headers }) => /w=(3600|86400)\b/.test(r.headers.get('ratelimit-policy') ?? '');
+  const a = await register();
+  const b = await register();
+  const v1 = (await save(a.token, 'v1', QUADRATIC)).body.version.id as string;
+  const v2 = (await save(a.token, 'v2', LINEAR)).body.version.id as string;
+  const same = (await save(a.token, 'same', QUADRATIC)).body.version.id as string;
+  const js = (await save(a.token, 'js', 'console.log(1)\n', { language: 'javascript' })).body.version.id as string;
+  const compare = (token: string, body: unknown) => call('/versions/compare', { method: 'POST', token, body: JSON.stringify(body) });
+  let aiCalls = 0;
+  const groq = async () => {
+    aiCalls++;
+    return new Response(JSON.stringify({ model: 'openai/gpt-oss-120b', choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ overall: 'Replaces the nested loop with a single pass.', changes: [], limitations: [] }) } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  setXaiFetchForTests(groq, 'groq');
+  try {
+    const refused = [
+      [await compare(a.token, { baseId: 'nope', targetId: v2, summarize: true }), 400],
+      [await compare(a.token, { baseId: v1, targetId: v1, summarize: true }), 400],
+      [await compare(b.token, { baseId: v1, targetId: v2, summarize: true }), 404],
+      [await compare(a.token, { baseId: v1, targetId: js, summarize: true }), 422],
+    ] as const;
+    for (const [r, status] of refused) {
+      assert.equal(r.status, status, JSON.stringify(r.body));
+      assert.equal(countedByAi(r), false, `a ${status} must not count against the AI limits`);
+    }
+    // identical code: nothing to summarise, so no AI request and nothing counted
+    const nothing = await compare(a.token, { baseId: v1, targetId: same, summarize: true });
+    assert.equal(nothing.body.summary.error.code, 'no_changes');
+    assert.equal(countedByAi(nothing), false);
+    // without summarize: never counted
+    assert.equal(countedByAi(await compare(a.token, { baseId: v1, targetId: v2 })), false);
+    assert.equal(aiCalls, 0);
+    // a real summary: counted once, and the AI was called
+    const ok = await compare(a.token, { baseId: v1, targetId: v2, summarize: true });
+    assert.equal(ok.status, 200);
+    assert.equal(countedByAi(ok), true);
+    assert.equal(ok.body.summary.status, 'completed', JSON.stringify(ok.body.summary));
+    assert.equal(aiCalls, 1);
+  } finally {
+    setXaiFetchForTests(null);
+  }
 });
 
 test('versions: deleting a version never deletes history; a mismatched analysis cannot be attached', async () => {

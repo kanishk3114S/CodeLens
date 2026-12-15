@@ -207,6 +207,9 @@ function retryAfterMs(res: Response): number | null {
  * the same error codes the Anthropic path uses. The provider's error text is read only to classify the
  * failure; it is never passed on to the user.
  */
+/** A 429 or error body that means the account is out of credits: waiting will not help. */
+const QUOTA_EXHAUSTED = /insufficient_quota|used all available credits|spending limit/;
+
 async function postJson(b: HttpBackend, url: string, body: string, feature: string): Promise<unknown | null> {
   let res: Response | null = null;
   for (let attempt = 1; attempt <= HTTP_ATTEMPTS; attempt++) {
@@ -222,6 +225,9 @@ async function postJson(b: HttpBackend, url: string, body: string, feature: stri
     }
     const retryable = !res || res.status === 429 || res.status >= 500;
     if (!retryable || attempt === HTTP_ATTEMPTS) break;
+    // A 429 for an exhausted quota fails the same way every time: read a copy of the body (the
+    // original stays unread for the error handling below) and stop instead of retrying.
+    if (res?.status === 429 && QUOTA_EXHAUSTED.test((await res.clone().text().catch(() => '')).toLowerCase())) break;
     // A per-minute limit says how long to wait; waiting less only spends another request.
     const asked = res ? retryAfterMs(res) : null;
     if (asked !== null && asked > MAX_RETRY_AFTER_MS) break;
@@ -232,7 +238,7 @@ async function postJson(b: HttpBackend, url: string, body: string, feature: stri
   if (!res.ok) {
     const detail = (await res.text().catch(() => '')).toLowerCase();
     // Rate-limit messages often link to a billing page, so they are recognised by their code first.
-    const rateLimited = res.status === 429 && !/insufficient_quota|used all available credits|spending limit/.test(detail);
+    const rateLimited = res.status === 429 && !QUOTA_EXHAUSTED.test(detail);
     if (rateLimited) throw new AppError(503, 'ai_rate_limited', 'The AI provider is rate-limiting requests. Please try again in a minute.');
     if (/insufficient_quota|credits|spending limit|quota exceeded/.test(detail)) {
       log.error('AI provider error', { provider: b.provider, status: res.status, category: 'ai_quota' });
