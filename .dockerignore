@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+**/dist-ssr
+**/.env
+**/.env.*
+!**/.env.example
+.git
+.claude
+.agents
+client/.taste-skill
+server
+docs

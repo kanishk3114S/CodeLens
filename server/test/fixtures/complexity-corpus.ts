@@ -489,4 +489,301 @@ export const corpus: ComplexityFixture[] = [
     space: 'O(n)',
     confidence: ['high', 'medium'],
   },
+  // ---------------------------------------------------------------- syntax-tree cases (Phase 5)
+  // Cases the text rules got wrong or could only reach by luck: they need real scopes, calls and headers.
+  {
+    id: 'py-multiline-loop-headers',
+    description: 'Loop headers split across lines are still loops (the syntax tree reads them whole)',
+    language: 'python',
+    code: `def count_pairs(xs):
+    n = len(xs)
+    total = 0
+    for i in range(
+            n):
+        for j in range(
+                i + 1, n):
+            if xs[i] + xs[j] == 0:
+                total += 1
+    return total
+
+print(count_pairs([1, -1, 2, -2]))
+`,
+    time: 'O(n²)',
+    space: 'O(1)',
+    confidence: ['high'],
+    constructs: ['Nested loops'],
+  },
+  {
+    id: 'py-multiline-comprehension',
+    description: 'A comprehension laid out over several lines, with two for clauses, builds n² pairs',
+    language: 'python',
+    code: `def ordered_pairs(xs):
+    return [
+        (a, b)
+        for a in xs
+        for b in xs
+        if a < b
+    ]
+
+print(len(ordered_pairs([3, 1, 2])))
+`,
+    time: 'O(n²)',
+    space: 'O(n²)',
+    confidence: ['high'],
+    constructs: ['Nested loops'],
+  },
+  {
+    id: 'py-lambda-closure',
+    description: 'A lambda bound to a name is a function: calling it per element multiplies its generator scan',
+    language: 'python',
+    code: `def count_smaller(xs):
+    smaller = lambda x: sum(1 for y in xs if y < x)
+    return [smaller(x) for x in xs]
+
+print(count_smaller([5, 2, 6, 1]))
+`,
+    time: 'O(n²)',
+    space: 'O(n)',
+    confidence: ['high'],
+  },
+  {
+    id: 'py-stacked-decorators-memo',
+    description: 'lru_cache under another decorator still memoises: no exponential guess',
+    language: 'python',
+    code: `import functools
+
+def trace(f):
+    return f
+
+@functools.lru_cache(maxsize=None)
+@trace
+def ways(n):
+    if n < 2:
+        return 1
+    return ways(n - 1) + ways(n - 2)
+
+print(ways(30))
+`,
+    time: INCONCLUSIVE,
+    space: 'O(n)',
+    confidence: ['inconclusive'],
+    constructs: ['Memoization'],
+  },
+  {
+    id: 'py-shadowed-container',
+    description: 'A list in one function and a number of the same name in another: only the number grows in a loop',
+    language: 'python',
+    code: `def first_three(xs):
+    res = []
+    for i in range(3):
+        res.append(xs[i])
+    return res
+
+def total(xs):
+    res = 0
+    for x in xs:
+        res += x
+    return res
+
+print(total([1, 2, 3, 4]), first_three([4, 5, 6]))
+`,
+    time: 'O(n)',
+    space: 'O(1)',
+    confidence: ['high'],
+  },
+  {
+    id: 'cpp-template-call-in-loop',
+    description: 'An explicit template call maxOf<int>(v) inside a loop is a call, so its loop nests',
+    language: 'cpp',
+    code: `#include <bits/stdc++.h>
+using namespace std;
+
+template <typename T>
+T maxOf(const vector<T>& a) {
+    T best = a[0];
+    for (const T& x : a) best = max(best, x);
+    return best;
+}
+
+int main() {
+    int n; cin >> n;
+    vector<int> v(n);
+    long long s = 0;
+    for (int i = 0; i < n; i++) s += maxOf<int>(v);
+    cout << s;
+}
+`,
+    time: 'O(n²)',
+    space: 'O(n)',
+    confidence: ['high'],
+  },
+  {
+    id: 'cpp-shadowed-accumulator',
+    description: 'A vector filled three times and an unrelated long of the same name summed over the input',
+    language: 'cpp',
+    code: `#include <bits/stdc++.h>
+using namespace std;
+
+int firstThree(vector<int>& a) {
+    vector<int> seen;
+    for (int i = 0; i < 3; i++) seen.push_back(a[i]);
+    return seen.size();
+}
+
+long long total(vector<int>& a) {
+    long long seen = 0;
+    for (int x : a) seen += x;
+    return seen;
+}
+
+int main() {
+    vector<int> a = {1, 2, 3, 4};
+    cout << total(a) + firstThree(a);
+}
+`,
+    time: 'O(n)',
+    space: 'O(1)',
+    confidence: ['high'],
+  },
+  {
+    id: 'cpp-multiline-headers-templates',
+    description: 'for headers over three lines each, with nested template types around them',
+    language: 'cpp',
+    code: `#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+    int n; cin >> n;
+    map<string, vector<pair<int, int>>> groups;
+    vector<vector<int>> grid(n, vector<int>(n));
+    for (int i = 0;
+         i < n;
+         ++i)
+        for (int j = 0;
+             j < n;
+             ++j)
+            grid[i][j] = i ^ j;
+    cout << grid[n - 1][n - 1] << groups.size();
+}
+`,
+    time: 'O(n²)',
+    space: 'O(n²)',
+    confidence: ['high'],
+    constructs: ['Nested loops'],
+  },
+  {
+    id: 'js-arrow-closure-without-parens',
+    description: 'An arrow closure with a bare parameter (x => { ... }) called once per element',
+    language: 'javascript',
+    code: `function countSmaller(arr) {
+  const smaller = x => {
+    let c = 0;
+    for (const y of arr) if (y < x) c++;
+    return c;
+  };
+  let total = 0;
+  for (const x of arr) total += smaller(x);
+  return total;
+}
+
+console.log(countSmaller([3, 1, 2]));
+`,
+    time: 'O(n²)',
+    space: 'O(1)',
+    confidence: ['high'],
+  },
+  {
+    id: 'js-class-field-method',
+    description: 'A class field holding an arrow function, called through this inside map',
+    language: 'javascript',
+    code: `class Ranker {
+  countBelow = (arr, x) => {
+    let c = 0;
+    for (const y of arr) if (y < x) c++;
+    return c;
+  };
+
+  ranks(arr) {
+    return arr.map((x) => this.countBelow(arr, x));
+  }
+}
+
+console.log(new Ranker().ranks([3, 1, 2]));
+`,
+    time: 'O(n²)',
+    space: 'O(n)',
+    confidence: ['medium', 'high'],
+  },
+  {
+    id: 'js-function-expression-binding',
+    description: 'A function expression bound to a const and called in a loop (selection sort)',
+    language: 'javascript',
+    code: `const indexOfMin = function (a, from) {
+  let best = from;
+  for (let k = from + 1; k < a.length; k++) if (a[k] < a[best]) best = k;
+  return best;
+};
+
+function selectionSort(a) {
+  for (let i = 0; i < a.length; i++) {
+    const m = indexOfMin(a, i);
+    [a[i], a[m]] = [a[m], a[i]];
+  }
+  return a;
+}
+
+console.log(selectionSort([3, 1, 2]));
+`,
+    time: 'O(n²)',
+    space: 'O(1)',
+    confidence: ['high'],
+  },
+  {
+    id: 'java-generic-method-this-call',
+    description: 'A generic method called through this. inside a counting loop',
+    language: 'java',
+    code: `import java.util.*;
+
+class Solution {
+    private <T extends Comparable<T>> int countLess(List<T> items, T pivot) {
+        int c = 0;
+        for (T item : items) if (item.compareTo(pivot) < 0) c++;
+        return c;
+    }
+
+    public int[] ranks(List<Integer> items) {
+        int[] out = new int[items.size()];
+        for (int i = 0; i < items.size(); i++) {
+            out[i] = this.countLess(items, items.get(i));
+        }
+        return out;
+    }
+}
+`,
+    time: 'O(n²)',
+    space: 'O(n)',
+    confidence: ['high'],
+  },
+  {
+    id: 'java-call-on-other-object',
+    description: "h.total(...) is another object's method, not this class's total, so it adds no loop",
+    language: 'java',
+    code: `class Counter {
+    int total(int[] a) {
+        int s = 0;
+        for (int x : a) s += x;
+        return s;
+    }
+
+    int scaled(int[] a, Helper h) {
+        int s = 0;
+        for (int i = 0; i < a.length; i++) s += h.total(a[i]);
+        return s + total(a);
+    }
+}
+`,
+    time: 'O(n)',
+    space: 'O(1)',
+    confidence: ['high'],
+  },
 ];

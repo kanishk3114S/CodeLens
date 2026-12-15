@@ -1,0 +1,2 @@
+# Deployment secrets for docker compose (see .env.example)
+.env

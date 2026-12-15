@@ -32,6 +32,8 @@ import type {
   ExecutionResult,
   SessionDetail,
   SessionSummary,
+  ShareLink,
+  SharedSnapshot,
   Submission,
   User,
 } from './types';
@@ -176,10 +178,14 @@ export const api = {
   },
   analysis: (id: string, signal?: AbortSignal) =>
     request<{ analysis: AnalysisJob }>(`/analysis/${encodeURIComponent(id)}`, { signal }),
-  sessions: (params: { cursor?: string | null; language?: string }, signal?: AbortSignal) => {
+  /** `q` searches titles as plain text; `from` / `to` are ISO date-times, both inclusive. */
+  sessions: (params: { cursor?: string | null; language?: string; q?: string; from?: string; to?: string }, signal?: AbortSignal) => {
     const q = new URLSearchParams({ limit: '20' });
     if (params.cursor) q.set('cursor', params.cursor);
     if (params.language) q.set('language', params.language);
+    if (params.q) q.set('q', params.q);
+    if (params.from) q.set('from', params.from);
+    if (params.to) q.set('to', params.to);
     return request<{ sessions: SessionSummary[]; nextCursor: string | null }>(`/sessions?${q}`, { signal });
   },
   session: (id: string, signal?: AbortSignal) =>
@@ -187,6 +193,12 @@ export const api = {
   deleteSession: (id: string) => request<null>(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   renameSession: (id: string, title: string) =>
     request<{ session: { id: string; title: string } }>(`/sessions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title }) }),
+  /** Turns read-only sharing on, or replaces the link (the previous one stops working). */
+  shareSession: (id: string) => request<{ share: ShareLink }>(`/sessions/${encodeURIComponent(id)}/share`, { method: 'POST' }),
+  unshareSession: (id: string) => request<null>(`/sessions/${encodeURIComponent(id)}/share`, { method: 'DELETE' }),
+  /** A shared session, for anyone with the link: no account needed. */
+  shared: (token: string, signal?: AbortSignal) =>
+    request<{ snapshot: SharedSnapshot }>(`/shared/${encodeURIComponent(token)}`, { signal }, { auth: false }),
 
   /* ---------------------------------------------------------------- Phase 4 lab */
   understand: (input: { language: LanguageId; code: string; depth: Depth }, signal?: AbortSignal) =>

@@ -100,6 +100,14 @@ export const consumeAiAllowance = (req: Request, res: Response): Promise<void> =
     });
   });
 
+/** Opening shared links, per IP (the endpoint needs no account). Tokens are 256-bit, so this is about load, not guessing. */
+export const sharedLinkLimiter = rateLimit({
+  ...base,
+  windowMs: 60 * 1000,
+  limit: 60,
+  message: limited('Too many shared links opened from this network. Please wait a minute.'),
+});
+
 /** Status polling for a running analysis: cheap reads, but still bounded per user. */
 export const pollLimiter = rateLimit({
   ...base,

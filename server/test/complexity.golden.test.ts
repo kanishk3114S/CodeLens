@@ -42,3 +42,12 @@ test('the corpus covers every supported language with at least five cases', () =
     assert.ok(corpus.filter((f) => f.language === lang).length >= 5, lang);
   }
 });
+
+test('every corpus program that parses is analysed from its syntax tree, not the text fallback', () => {
+  for (const fx of corpus) {
+    if (fx.id === 'cpp-unbalanced') continue; // refused before any parsing
+    const r = analyzeComplexity(fx.language, fx.code);
+    assert.equal(r.analyzerVersion, 'ast-0.4.0');
+    assert.ok(!r.limitations.some((l) => /parse cleanly|parser was unavailable/.test(l)), `${fx.id} fell back to text rules`);
+  }
+});

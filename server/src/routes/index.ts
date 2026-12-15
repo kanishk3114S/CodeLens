@@ -4,8 +4,9 @@ import * as ws from '../controllers/workspace.controller.js';
 import * as sessions from '../controllers/sessions.controller.js';
 import * as lab from '../controllers/lab.controller.js';
 import * as versions from '../controllers/versions.controller.js';
+import * as shared from '../controllers/shared.controller.js';
 import { requireAuth } from '../middleware/auth.js';
-import { aiLimits, analysisLimiter, benchmarkLimiter, executionLimiter, labRunLimiter, pollLimiter } from '../middleware/rateLimit.js';
+import { aiLimits, analysisLimiter, benchmarkLimiter, executionLimiter, labRunLimiter, pollLimiter, sharedLinkLimiter } from '../middleware/rateLimit.js';
 import { dbReady } from '../config/db.js';
 
 export const api = Router();
@@ -28,6 +29,10 @@ api.get('/sessions', requireAuth, sessions.list);
 api.get('/sessions/:id', requireAuth, sessions.get);
 api.patch('/sessions/:id', requireAuth, sessions.rename);
 api.delete('/sessions/:id', requireAuth, sessions.remove);
+// Opt-in read-only sharing: the owner creates or revokes the link; anyone with it can read the snapshot.
+api.post('/sessions/:id/share', requireAuth, analysisLimiter, sessions.share);
+api.delete('/sessions/:id/share', requireAuth, analysisLimiter, sessions.unshare);
+api.get('/shared/:token', sharedLinkLimiter, shared.get);
 
 // Phase 4: code intelligence lab. Every route authenticates, validates and is rate-limited per user.
 api.post('/intelligence/understand', requireAuth, ...aiLimits, lab.understand);

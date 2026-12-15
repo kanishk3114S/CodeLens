@@ -189,6 +189,8 @@ export interface SessionSummary {
   hasAiReview: boolean;
   analysisStatus: 'completed' | 'partial' | 'failed' | null;
   score: { overall: number | null; status: ScoreReport['status'] } | null;
+  /** When read-only sharing was turned on; null while the session is private. */
+  sharedAt: string | null;
 }
 
 export interface SessionDetail {
@@ -203,8 +205,19 @@ export interface SessionDetail {
   score: ScoreReport | null;
   analysisStatus: 'completed' | 'partial' | 'failed' | null;
   stageSummary: Record<'execution' | 'complexity' | 'ai', { status: StageStatus; error: StageError | null }> | null;
+  sharedAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** What a share link shows: the saved session's code, input and stored results, never its owner. */
+export type SharedSnapshot = Omit<SessionDetail, 'id' | 'updatedAt' | 'sharedAt'> & { sharedAt: string };
+
+/** A newly created share link. Its token is shown only once: the server keeps a hash. */
+export interface ShareLink {
+  token: string;
+  path: string;
+  sharedAt: string;
 }
 
 export interface Submission {

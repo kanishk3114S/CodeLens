@@ -1,0 +1,58 @@
+# CodeLens on one host: Caddy (site + HTTPS + /api proxy), the API, and MongoDB.
+#   cp .env.example .env   # then fill in the secrets
+#   docker compose up -d --build
+# Only Caddy is published; the API and MongoDB are reachable only inside this network.
+
+services:
+  proxy:
+    build:
+      context: .
+      dockerfile: deploy/proxy.Dockerfile
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  api:
+    build: ./server
+    init: true
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      MONGODB_URI: mongodb://mongo:27017/codelens
+      # the browser app's origin: the same origin Caddy serves
+      CLIENT_ORIGIN: https://${SITE_ADDRESS:-localhost}
+      # one proxy (Caddy) in front, so rate limits see the real client address
+      TRUST_PROXY: "1"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    # SIGTERM drains analyses for up to 10 s before closing MongoDB; give it a little longer
+    stop_grace_period: 15s
+    restart: unless-stopped
+
+  mongo:
+    image: mongo:8
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+
+volumes:
+  mongo-data:
+  caddy-data:
+  caddy-config:

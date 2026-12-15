@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzeComplexity } from '../src/services/complexity/analyzer.js';
+import { astLoadError, astReady, readStructure } from '../src/services/complexity/ast.js';
+import { familyOf, stripCommentsAndStrings } from '../src/services/complexity/source.js';
 
 const t = (lang: string, code: string) => analyzeComplexity(lang, code);
 
@@ -336,4 +338,60 @@ test('every result carries the Phase 2 fields, even when inconclusive', () => {
     assert.deepEqual(r.spaceBreakdown.auxiliary, []);
     assert.equal(r.structure.maxLoopNesting, 0);
   }
+});
+
+// ------------------------------------------------------------------ the syntax tree (ast.ts)
+
+const structureOf = (lang: string, code: string) => {
+  const s = readStructure(lang, code, stripCommentsAndStrings(code, familyOf(lang)));
+  assert.ok(s && s.ok, 'the code parses');
+  return s;
+};
+
+test('the grammars load from node_modules when the analyzer is imported', () => {
+  assert.equal(astReady(), true, String(astLoadError()));
+  assert.equal(t('python', 'x = 1').analyzerVersion, 'ast-0.4.0');
+});
+
+test('python: nested defs, a bound lambda, decorators under other decorators and self-calls come from the tree', () => {
+  const code = `import functools\n\n@functools.cache\n@staticmethod\ndef ways(n):\n    def inner(k):\n        return k + 1\n    sq = lambda v: v * v\n    return ways(n - 1) + inner(n) + sq(2)\n`;
+  const s = structureOf('python', code);
+  assert.deepEqual(s.fns.map((f) => f.name), ['ways', 'inner', 'sq']);
+  assert.equal(s.fns[0].memoDecorated, true);
+  const inner = s.fns[1];
+  assert.ok(inner.bodyStart > s.fns[0].bodyStart && inner.bodyEnd <= s.fns[0].bodyEnd, 'inner is nested in ways');
+  assert.deepEqual(s.calls.map((c) => c.name), ['ways', 'inner', 'sq']);
+  assert.equal(code.slice(s.calls[0].argsStart, s.calls[0].argsEnd), 'n - 1');
+});
+
+test('python: comprehension clauses nest in their bracket, and only generator expressions are lazy', () => {
+  const s = structureOf('python', `pairs = [(a, b) for a in xs for b in ys if a < b]\ntotal = sum(x for x in xs)\n`);
+  assert.deepEqual(s.loops.map((l) => [l.header, l.kind, !!l.lazy]), [
+    ['a in xs', 'comprehension', false],
+    ['b in ys', 'comprehension', false],
+    ['x in xs', 'comprehension', true],
+  ]);
+  assert.equal(t('python', 'def f(xs):\n    return sum(x * x for x in xs)\n').spaceComplexity.value, 'O(1)');
+  assert.equal(t('python', 'def f(xs):\n    return [x * x for x in xs]\n').spaceComplexity.value, 'O(n)');
+});
+
+test("javascript: a method called on another object is not a call to the user's function; this.f() is", () => {
+  const s = structureOf('javascript', `class A {\n  size(xs) { return xs.length; }\n  run(xs) { return other.size(xs) + this.size(xs) + size(xs); }\n}\n`);
+  assert.deepEqual(s.calls.map((c) => c.name), ['size', 'size']);
+  // an anonymous callback is part of its caller, not a function of its own
+  const cb = structureOf('javascript', `function f(xs) { return xs.map((x) => x * 2); }`);
+  assert.deepEqual(cb.fns.map((f) => f.name), ['f']);
+  assert.deepEqual(cb.loops.map((l) => l.kind), ['callback']);
+});
+
+test('c++: qualified and template names, operators (always reachable) and lambdas bound to names', () => {
+  const s = structureOf('cpp', `struct P { int x; bool operator<(const P& o) const { return x < o.x; } };\nint Solution::best(vector<int>& a) { auto twice = [&](int v) { return v * 2; }; return twice(a[0]) + maxOf<int>(a); }\n`);
+  assert.deepEqual(s.fns.map((f) => [f.name, f.implicit]), [['operator<', true], ['best', false], ['twice', false]]);
+  assert.deepEqual(s.calls.map((c) => c.name), ['twice', 'maxOf']);
+});
+
+test('code that does not parse falls back to the text rules and says where parsing stopped', () => {
+  const r = t('python', 'def f(xs):\n    total = 0\n    for x in xs:\n        total += x\n    return total +\n');
+  assert.equal(r.timeComplexity.value, 'O(n)');
+  assert.ok(r.limitations.some((l) => /does not parse cleanly \(the first problem is near line 5\)/.test(l)), r.limitations.join(' | '));
 });

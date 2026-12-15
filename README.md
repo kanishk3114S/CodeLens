@@ -15,7 +15,8 @@ problems and interview prep.
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3557D5?style=flat-square&logo=typescript&logoColor=white)
 ![Express 5](https://img.shields.io/badge/Express-5-172238?style=flat-square&logo=express&logoColor=white)
 ![MongoDB](https://img.shields.io/badge/MongoDB-Mongoose_9-16856B?style=flat-square&logo=mongodb&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-86_server_%2B_5_client-16856B?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-316_server_%2B_18_integration_%2B_26_client-16856B?style=flat-square)
+![CI](https://github.com/kanishk3114S/CodeLens/actions/workflows/ci.yml/badge.svg)
 
 <br>
 
@@ -40,16 +41,18 @@ problems and interview prep.
 - [Security](#security)
 - [Project status](#project-status)
 - [Deploying](#deploying)
+  - [With Docker Compose](#with-docker-compose)
 
 ## What it does
 
 | | |
 |---|---|
 | **Run** | Sends your code and stdin to a sandboxed [Judge0](https://judge0.com) instance. Returns output, errors, time and memory, capped at 5 s CPU and 256 MB, with no network. |
-| **Measure** | A rule-based analyzer reads loops (sequential vs nested, halving), recursion and data structures to estimate **worst-case time and auxiliary space**. It names the bottleneck lines, lists what allocates memory and gives a confidence level. Shapes it cannot model honestly come back as *Inconclusive*, never a guess. It never runs your code. |
+| **Measure** | A deterministic analyzer reads the code's **syntax tree** (tree-sitter): loops (sequential vs nested, halving), recursion and data structures to estimate **worst-case time and auxiliary space**. It names the bottleneck lines, lists what allocates memory and gives a confidence level. Shapes it cannot model honestly come back as *Inconclusive*, never a guess. It never runs your code. |
 | **Review** | An optional AI review of the **whole program** reports code-quality issues, patterns used and ones that could apply, and optimizations (what, where, why, the change, trade-offs). Every line reference and quote is checked against your code. The model can question the Big-O, but it cannot change it. |
 | **Score** | A fixed, explainable rubric (efficiency 35%, implementation 25%, readability 20%, maintainability 20%) turns the evidence into a score out of 10. Every point lost is listed with its source. Without enough evidence it says *Score unavailable*. |
-| **Keep** | Tick **Save to history** and a session (code, input and the full report) is stored privately to your account. You can reopen it later. With the box unticked, your code is not stored. |
+| **Keep** | Tick **Save to history** and a session (code, input and the full report) is stored privately to your account. You can reopen it later, search it by title and filter it by date and language. With the box unticked, your code is not stored. |
+| **Share & export** | **Copy report** or **Download .md** gives the report as Markdown; **Print** lays out every section on paper (or as a PDF). From History you can turn on a **read-only link** for one saved session: anyone with it sees the code, input and saved results at `/share/…`, without signing in and without your name or email. A new link replaces the old one, and **Stop sharing** turns it off at once. |
 | **Understand** | A guided, function-by-function explanation of your code at three depths (beginner, standard, technical), with an overview, a walkthrough, the data structures and algorithms. Every line reference is checked against your file and clicking it marks those lines in the editor. It is labelled a static explanation, never a trace of a real run; its worked example is marked hypothetical. Select lines to ask about just those. |
 | **Edge cases** | Describe the input once (an *input contract*: integer, array, array and target, string, or a format in words). The AI proposes boundary, structural and algorithm-specific inputs, never expected outputs; each one is checked against the contract. Add your own, then run them in the sandbox, at most two at a time. Correctness is claimed only against your expected output or a reference implementation you supply. Without one, the result says *correctness not verified*. |
 | **Improve** | Pick a real finding from the report (an AI optimization or issue, or an analyzer bottleneck). The AI proposes one alternative, which passes static checks (same language, still reads input, no new system or network calls) before you see it as a side-by-side diff. **Run & compare** runs both versions on the same input and re-runs the analyzer on both; every verdict (time, space, runtime, memory, output) comes from those results or says *Inconclusive* / *Unavailable*. Your editor changes only when you press **Apply** and confirm, and you can undo it. |
@@ -100,7 +103,7 @@ flowchart LR
   end
   subgraph API["Express API /api/v1"]
     AU["Auth<br/>JWT + rotating refresh"]
-    CX["Complexity analyzer<br/>(rules, no execution)"]
+    CX["Complexity analyzer<br/>(syntax tree, no execution)"]
     P["Analysis pipeline<br/>(in-process jobs)"]
     EX["Execution adapter"]
     AI["AI review adapter"]
@@ -184,27 +187,43 @@ analysis*, *AI observations* or *Scoring evidence*.
 | Arrays, maps, sets, queues growing with the input | Auxiliary space, line by line; the input itself is not counted |
 | Mutual recursion, a recursive call nested in another's arguments | **Unknown**: no bound is given rather than a guess |
 
-The analyzer reads code structure with rules. It does not parse a full grammar, so its estimates are
-labelled as estimates, with a confidence level and the limits it knows about. An undeterminable bound reads
-*Unknown* in the report, which is different from *Complexity analysis failed*. A golden corpus of 49
-programs across the four languages (`server/test/fixtures/complexity-corpus.ts`) pins its answers.
+**How it reads the code (ast-0.4.0).** The analyzer parses each program with
+[tree-sitter](https://tree-sitter.github.io) grammars for C++, Python, Java and JavaScript, compiled to
+WebAssembly and loaded once from `node_modules` (never a CDN, and nothing native to build). The syntax
+tree gives it what text rules missed: loop headers split over several lines, nested functions, classes,
+lambdas and arrow functions bound to names, Python comprehensions (each `for` clause is a loop; a
+generator passed straight to `sum()` holds no list), stacked decorators (`@lru_cache` under another
+decorator still counts as memoization), calls on templates (`maxOf<int>(…)`), `this.f()` versus
+`other.f()`, and variables shadowed in an inner scope. Bounds are still computed by the same rules
+as before; the tree only tells them where things are. Code that does not parse cleanly (a typo, a
+missing brace) falls back to the text rules, and the report says so with the line of the first problem.
+A 64 KB file is analyzed in well under a quarter of a second.
+
+Its answers are estimates, with a confidence level and the limits it knows about. An undeterminable bound
+reads *Unknown* in the report, which is different from *Complexity analysis failed*. A golden corpus of 61
+programs across the four languages (`server/test/fixtures/complexity-corpus.ts`), 13 of them written for
+the cases text rules got wrong, pins its answers.
 
 ```
 client/                 React 19 + Vite + TypeScript
   index.html            the landing page, prerendered to static HTML at build time
-  app.html              the app: /login /register /workspace /history
+  app.html              the app: /login /register /workspace /history /share/:token
   src/app/              auth context, API client, pages, report, Monaco editor
   src/styles/theme.css  the light and dark design tokens shared by both pages
 server/                 Express 5 + Mongoose 9 + zod, TypeScript (ESM)
   src/routes, controllers, middleware, models
   src/services/analysis/     the pipeline: in-process jobs, stage statuses, optional save
-  src/services/complexity/   the deterministic analyzer
+  src/services/complexity/   the deterministic analyzer (ast.ts reads the tree-sitter syntax tree)
   src/services/execution/    Judge0 provider (no local fallback)
   src/services/ai/           structured-output AI review, checked against the source
   src/services/scoring/      the rubric and the code metrics it uses
   test/                      unit and HTTP tests, the complexity corpus and the AI evaluation set
   test/integration/          opt-in tests against a real MongoDB (an isolated test database)
   scripts/ai-eval.ts         opt-in evaluation of the real AI review (costs API credits)
+  Dockerfile                 the API image
+deploy/                 Caddyfile and the proxy image (site + /api on one origin)
+docker-compose.yml      Caddy, the API and MongoDB on one host
+.github/workflows/ci.yml   typecheck, lint, tests and builds on every push and pull request
 docs/screenshots/       the images in this README
 ```
 
@@ -243,7 +262,7 @@ cd client; npm run dev
 ```
 
 Open **http://localhost:5173**. The Vite dev server proxies `/api` to the API on port 4000 and serves
-the app for `/login`, `/register`, `/workspace` and `/history`.
+the app for `/login`, `/register`, `/workspace`, `/history` and `/share/…`.
 
 ## Configuration
 
@@ -281,11 +300,11 @@ from structure alone. Nothing is ever faked.
 |---|---|---|
 | `server` | `npm run dev` | API with reload |
 | `server` | `npm run typecheck` · `npm run build` · `npm start` | Type check, compile to `dist/`, run the compiled API |
-| `server` | `npm test` | 183 tests: complexity corpus (49) and analyzer (30), Judge0 adapter (20), execution gate (5), AI review (11) and AI evaluation set (19), scoring calibration (16), pipeline (12), logging (3), HTTP (18). Providers are stubbed only inside tests |
-| `server` | `npm run test:integration` | 8 tests against the MongoDB in `server/.env`, in a separate `codelens_integration_test` database: ownership, idempotent saves, expired and forged tokens, refresh rotation and reuse, logout-all, deletion. Cleans up after itself |
+| `server` | `npm test` | 316 tests, no database or `.env` needed: complexity corpus (63) and analyzer with its syntax-tree layer (38), HTTP (41), Judge0 adapter (20), Edge Case Lab (19), AI evaluation set (19), scoring calibration (16), optimization (15), Understand (13), AI providers (11 + 13), pipeline (12), version compare (10), benchmarks (8), diff (7), concurrency (5), logging (3), graceful shutdown (3). Providers are stubbed only inside tests |
+| `server` | `npm run test:integration` | 18 tests against the MongoDB in `server/.env`, in a separate `codelens_integration_test` database: ownership, idempotent saves, expired and forged tokens, refresh rotation and reuse, logout-all, deletion, history search and date filters, share links (owner only, hashed, exact public fields, rotation, revocation) and versions. Cleans up after itself |
 | `server` | `npm run eval:ai` | Sends four fixed sample programs to the configured model and checks the validated reviews. Needs `AI_API_KEY`; costs API credits |
 | `client` | `npm run dev` | Landing page and app, with the API proxy |
-| `client` | `npm run typecheck` · `npm run lint` · `npm test` | `npm test` checks the theme tokens, the no-flash setup, the hero alignment rule and the report's labels |
+| `client` | `npm run typecheck` · `npm run lint` · `npm test` | 26 tests: theme tokens, the no-flash setup, the report's labels, the highlighted-HTML sanitizer, the lab helpers, the security headers, the app-route rewrites and the Caddy config made from them, and the History date filter |
 | `client` | `npm run build` | Type check, build both pages, prerender the landing page |
 | `client` | `npm run preview` | Serve `dist/` on port 4173 with the same rewrites, security headers and API proxy. A development API (`NODE_ENV=development`) also accepts `http://localhost:4173`, so sign-in, refresh and logout work there without editing `.env` |
 
@@ -308,8 +327,10 @@ Every route is under `/api/v1`. Errors always have the shape `{ "error": { "code
 | `POST` | `/executions` | bearer | Run only: executes the code, no review |
 | `POST` | `/analysis/complexity` | bearer | Deterministic static analysis |
 | `POST` | `/analysis/ai` | bearer | AI review (structured, validated JSON) |
-| `GET` | `/sessions` | bearer | Your saved sessions, cursor-paginated, optional `?language=` |
+| `GET` | `/sessions` | bearer | Your saved sessions, cursor-paginated. Optional `?language=`, `?q=` (title contains, case-insensitive, plain text, ≤ 100 characters) and `?from=` / `?to=` (ISO dates or date-times, inclusive) |
 | `GET` · `PATCH` · `DELETE` | `/sessions/:id` | bearer | Another user's id returns 404; a malformed id returns 400 |
+| `POST` · `DELETE` | `/sessions/:id/share` | bearer | Turn a read-only link on (`201 {share: {token, path, sharedAt}}`; a new call replaces the link) or off (`204`). Owner only: anyone else gets 404 |
+| `GET` | `/shared/:token` | | Public. `{snapshot}`: title, language, code, stdin and the saved results, never the owner or any id. `Cache-Control: no-store`, `X-Robots-Tag: noindex`, 60 a minute per IP. An unknown, replaced or revoked link is 404 |
 | `POST` | `/intelligence/understand` | bearer | `{language, code, depth}` → `{explanation, cached}`; with `focus: {lineStart, lineEnd, aspect}` → `{focus, cached}`. AI rate limit |
 | `POST` | `/test-lab/generate` | bearer | `{language, code, problem?, contract?, count ≤ 12, sampleStdin?}` → `{suite, cached}`. Inputs only, each validated against the contract. AI rate limit |
 | `POST` | `/test-lab/run` | bearer | `{language, code, cases ≤ 12, reference?, comparison, contract?}` → `{run}`. Runs in Judge0, two at a time; 6 per minute |
@@ -344,7 +365,14 @@ Every response carries an `X-Request-Id` (a safe id sent by the caller is kept),
   family is revoked.
 - 🗂️ **localStorage holds only the theme choice.**
 - 🔒 **Ownership:** every history query filters by the signed-in user. Another user's session is
-  indistinguishable from a missing one.
+  indistinguishable from a missing one. History search is escaped to a literal match, so a query can
+  never be a regular expression or a database operator.
+- 🔗 **Share links** are off until the owner turns one on. The link carries 256 random bits; only its
+  SHA-256 hash is stored, so the database cannot give a link back. The public view lists exactly the
+  fields it shows (no user id, email or record ids), is never cached or indexed, and dies the moment the
+  owner replaces it, turns it off or deletes the session.
+- 🛑 **Graceful shutdown:** on `SIGTERM` or `SIGINT` the API stops accepting connections, refuses new
+  analyses with `503`, gives running ones up to 10 seconds, then closes MongoDB.
 - 🚦 **Rate limits** apply to auth, refresh, execution, analysis, AI, test runs and comparisons (6 a
   minute) and benchmarks (6 an hour), with a daily AI cap per user (`AI_DAILY_LIMIT_PER_USER`), a cap
   on AI requests in flight, and a ceiling of 600 API requests per network per 5 minutes. Request
@@ -382,9 +410,12 @@ Every response carries an `X-Request-Id` (a safe id sent by the caller is kept),
 |---|---|
 | Landing page, light and Graphite Metal dark themes | ✅ Done, checked in the browser, theme tests |
 | Auth API and UI | ✅ Done. Checked end to end against MongoDB |
-| Complexity analyzer (rules-0.3.0) | ✅ Done. 30 unit tests and a 49-program golden corpus across C++, Python, Java and JavaScript |
+| Complexity analyzer (ast-0.4.0) | ✅ Done. Reads tree-sitter syntax trees; 38 unit tests and a 61-program golden corpus across C++, Python, Java and JavaScript. Against the previous release on 233 inputs, every answer is the same except two corrected space bounds |
+| Share links, Markdown download, print | ✅ Done. Owner-only sharing, public snapshot fields, rotation and revocation covered by integration and HTTP tests |
+| History search and date filters | ✅ Done. Literal, case-insensitive title search and inclusive date ranges with cursor paging, covered by integration tests |
+| CI and container deployment | ✅ CI runs every check on GitHub Actions. The Dockerfiles, Compose file and Caddyfile are written but have not been built or run here (no Docker on the development machine) |
 | Analysis pipeline and report | ✅ Done. Checked end to end against MongoDB and in the browser, with execution and AI unconfigured |
-| History (save, list, open, update, delete, ownership) | ✅ Done. 8 integration tests against MongoDB (`npm run test:integration`) |
+| History (save, list, open, update, delete, ownership) | ✅ Done. Covered by the integration tests against MongoDB (`npm run test:integration`) |
 | Scoring (rubric-1.1) | ✅ Done, deterministic, 16 tests covering each calibration rule. Needs the AI review to produce a number |
 | Code execution (Judge0) | ✅ Verified live against the public `ce.judge0.com` instance: all four languages, compile errors, runtime errors and time limits, plus Run, Edge Case Lab runs and benchmarks in the browser. Adapter also covered by 20 stubbed tests |
 | Code Understanding Studio | ✅ Done. Line references validated against the file and the analyzer's function ranges (tests with a stubbed AI). Needs an API key to verify live |
@@ -408,7 +439,7 @@ Every response carries an `X-Request-Id` (a safe id sent by the caller is kept),
 
 `client/dist` is static, so the web host has to do the routing:
 
-1. Serve `dist/app.html` for `/login`, `/register`, `/workspace` and `/history` (and their sub-paths),
+1. Serve `dist/app.html` for `/login`, `/register`, `/workspace`, `/history` and `/share` (and their sub-paths),
    with status 200 so the URL stays. `npm run build` writes these rules to `dist/_redirects`, which
    Netlify and Cloudflare Pages read as is. They apply a rule only when no file matches, so static
    files are never rewritten. On another host, add the same rewrites.
@@ -421,6 +452,34 @@ Every response carries an `X-Request-Id` (a safe id sent by the caller is kept),
 
 On the API, set `NODE_ENV=production` so the refresh cookie is `Secure`, and set `CLIENT_ORIGIN` to
 the public origin. A production API accepts no other origin.
+
+### With Docker Compose
+
+`docker-compose.yml` runs the whole stack on one host: [Caddy](https://caddyserver.com) serves the
+site and proxies `/api/*` to the API on the **same origin**, the API runs from `server/Dockerfile`,
+and MongoDB keeps its data in a volume. Only Caddy's ports (80 and 443) are published.
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Fill in `JWT_ACCESS_SECRET` and `REFRESH_TOKEN_SECRET` (and, if you want them, the Judge0 and AI
+settings), set `SITE_ADDRESS` to your domain, then:
+
+```powershell
+docker compose up -d --build
+```
+
+- The proxy image builds the client and turns the same headers and route rules that `npm run build`
+  writes for static hosts into Caddy configuration (`client/scripts/caddy-site.mjs`), so both kinds of
+  deployment send identical security headers. HSTS is left off when `SITE_ADDRESS` is `localhost`.
+- Caddy gets and renews the HTTPS certificate for a real domain. For `localhost` it uses its own
+  local certificate authority, which your browser will not trust until you accept it.
+- Compose sets `NODE_ENV=production`, `CLIENT_ORIGIN=https://$SITE_ADDRESS`, `TRUST_PROXY=1` and the
+  database address for the API; `.env` supplies the rest. `.env` is ignored by git.
+- `docker compose down` sends `SIGTERM`: the API finishes running analyses (up to 10 seconds) before it exits.
+- MongoDB runs without authentication inside the private Compose network. Enable it before exposing
+  that network to anything else.
 
 <div align="center">
 <sub>Built for people learning to solve problems well.</sub>

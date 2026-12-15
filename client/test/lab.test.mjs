@@ -3,6 +3,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { dayRange } from '../src/app/pages/historyFilters.ts';
 import { classLabel, formatCount, growthSeries, log10Growth, MAX_LOG10, niceMax, parseClass, parseSizes, sameClass } from '../src/app/lab/growth.ts';
 import { contractProblems, defaultContract, profilesFor, sizeRange } from '../src/app/lab/contract.ts';
 
@@ -159,11 +161,45 @@ test('security headers: the policy allows only this origin and hashed inline scr
 test('redirects: every app route and its sub-paths rewrite to app.html with 200; /api is never touched', async () => {
   const { APP_ROUTES, redirectRules } = await import('../scripts/security-headers.mjs');
   const rules = redirectRules();
-  assert.deepEqual(APP_ROUTES, ['/login', '/register', '/workspace', '/history']);
+  assert.deepEqual(APP_ROUTES, ['/login', '/register', '/workspace', '/history', '/share']);
   for (const route of APP_ROUTES) {
     assert.ok(rules.includes(`${route} /app.html 200`), route);
     assert.ok(rules.includes(`${route}/* /app.html 200`), `${route}/*`);
   }
   assert.equal(rules.length, APP_ROUTES.length * 2);
   assert.ok(rules.every((r) => !r.startsWith('/api') && !r.startsWith('/*') && !r.startsWith('/ ')), 'no catch-all, no API rule');
+});
+
+test('caddy site config: the same headers and app routes as the static-host files, HSTS kept off localhost', async () => {
+  const { caddySite } = await import('../scripts/caddy-site.mjs');
+  const { APP_ROUTES, securityHeaders } = await import('../scripts/security-headers.mjs');
+  const dist = fileURLToPath(new URL('../dist/', import.meta.url));
+  const site = caddySite(dist);
+  const headers = securityHeaders(dist);
+  for (const [name, value] of Object.entries(headers)) {
+    if (name === 'Strict-Transport-Security') continue;
+    assert.ok(site.includes(`\t${name} \`${value}\``), name);
+  }
+  assert.match(site, /^@public not host localhost 127\.0\.0\.1$/m);
+  assert.ok(site.includes(`header @public Strict-Transport-Security \`${headers['Strict-Transport-Security']}\``));
+  const app = site.match(/^@app path (.+)$/m)?.[1].split(' ');
+  assert.deepEqual(app, APP_ROUTES.flatMap((r) => [r, `${r}/*`]));
+  assert.match(site, /^rewrite @app \/app\.html$/m);
+  assert.doesNotMatch(site, /\/api/);
+});
+
+test('history date filter: local whole days as ISO instants; impossible or reversed ranges are refused', () => {
+  assert.deepEqual(dayRange('', ''), { from: undefined, to: undefined, error: null });
+  const r = dayRange('2026-03-01', '2026-03-02');
+  assert.equal(r.error, null);
+  assert.equal(r.from, new Date(2026, 2, 1, 0, 0, 0, 0).toISOString());
+  assert.equal(r.to, new Date(2026, 2, 2, 23, 59, 59, 999).toISOString());
+  // one day: from its first to its last millisecond
+  const one = dayRange('2026-03-01', '2026-03-01');
+  assert.equal(new Date(one.to).getTime() - new Date(one.from).getTime(), 24 * 3600 * 1000 - 1 + (new Date(one.to).getTimezoneOffset() - new Date(one.from).getTimezoneOffset()) * 60_000);
+  assert.equal(dayRange('2026-03-01', '').to, undefined);
+  assert.equal(dayRange('', '2026-03-01').from, undefined);
+  assert.equal(dayRange('2026-02-30', '').error, 'Enter a valid date.');
+  assert.equal(dayRange('03/01/2026', '').error, 'Enter a valid date.');
+  assert.equal(dayRange('2026-03-02', '2026-03-01').error, 'The start date is after the end date.');
 });

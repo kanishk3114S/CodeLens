@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, ApiError } from '../api';
 import CodeEditor from '../components/CodeEditor';
 import type { EditorHandle } from '../components/monaco';
@@ -9,8 +9,8 @@ import PlaygroundPanel from '../lab/PlaygroundPanel';
 import UnderstandPanel from '../lab/UnderstandPanel';
 import VersionsPanel from '../lab/VersionsPanel';
 import Report, { type TabId } from '../report/Report';
-import { IDLE_REPORT, type ReportData, type Slot, type SlotError } from '../report/model';
-import type { AnalysisJob, Capabilities, ExecutionResult, InputContract, LanguageId, LineRange, SessionDetail, Stage, Submission, VersionDetail } from '../types';
+import { IDLE_REPORT, savedToReport, type ReportData, type Slot, type SlotError } from '../report/model';
+import type { AnalysisJob, Capabilities, ExecutionResult, InputContract, LanguageId, LineRange, Stage, Submission, VersionDetail } from '../types';
 import { STARTERS } from './starters';
 
 const CODE_LIMIT = 64 * 1024;
@@ -56,24 +56,6 @@ function jobToReport(job: AnalysisJob): ReportData {
   };
 }
 
-function sessionToReport(s: SessionDetail): ReportData {
-  const summary = s.stageSummary;
-  const slot = <T,>(data: T | null, key: 'execution' | 'complexity' | 'ai'): Slot<T> => {
-    if (data) return { state: 'done', data };
-    const st = summary?.[key];
-    if (st?.status === 'failed') return { state: 'error', error: st.error ?? { code: 'error', message: 'This part of the analysis failed.' } };
-    if (st?.status === 'skipped') return { state: 'skipped', error: st.error ?? { code: 'skipped', message: 'This part of the analysis was not run.' } };
-    return { state: 'idle' };
-  };
-  return {
-    execution: slot(s.execution, 'execution'),
-    complexity: slot(s.staticAnalysis, 'complexity'),
-    ai: slot(s.aiReview, 'ai'),
-    score: s.score ? { state: 'done', data: s.score } : { state: 'idle' },
-    analysis: s.analysisStatus ? { status: s.analysisStatus, history: null } : null,
-  };
-}
-
 /** A saved version's stored results as a report (what was saved, nothing recomputed). */
 function versionToReport(v: VersionDetail): ReportData {
   return {
@@ -96,6 +78,18 @@ const MODES: Array<{ id: Mode; label: string }> = [
 ];
 const DEFAULT_LIMITS = { testCases: 12, caseInputBytes: 4096, benchmarkSizes: 5, benchmarkRepetitions: 3, comparisonRepetitions: 3 };
 
+/** The code a shared page handed over (see SharePage), checked before it is used. */
+function sharedCodeFrom(state: unknown): { title: string; language: LanguageId; code: string; stdin: string } | null {
+  const s = (state as { sharedCode?: Record<string, unknown> } | null)?.sharedCode;
+  if (!s || typeof s.language !== 'string' || !(s.language in STARTERS) || typeof s.code !== 'string' || bytes(s.code) > CODE_LIMIT) return null;
+  return {
+    title: typeof s.title === 'string' ? s.title.slice(0, 120) : 'a shared session',
+    language: s.language as LanguageId,
+    code: s.code,
+    stdin: typeof s.stdin === 'string' ? s.stdin.slice(0, STDIN_LIMIT) : '',
+  };
+}
+
 export default function WorkspacePage() {
   const [params, setParams] = useSearchParams();
   const openId = params.get('session');
@@ -104,14 +98,25 @@ export default function WorkspacePage() {
   const [capError, setCapError] = useState<string | null>(null);
   const [capAttempt, setCapAttempt] = useState(0);
 
-  const [language, setLanguage] = useState<LanguageId>('cpp');
-  const [drafts, setDrafts] = useState<Drafts>({ ...STARTERS });
-  const [stdin, setStdin] = useState('');
+  // Code opened from a shared link arrives in the navigation state and starts as an unsaved draft.
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [incoming] = useState(() => sharedCodeFrom(location.state));
+  const [language, setLanguage] = useState<LanguageId>(incoming?.language ?? 'cpp');
+  const [drafts, setDrafts] = useState<Drafts>(() => (incoming ? { ...STARTERS, [incoming.language]: incoming.code } : { ...STARTERS }));
+  const [stdin, setStdin] = useState(incoming?.stdin ?? '');
   const [save, setSave] = useState(false);
   const [report, setReport] = useState<ReportData>(IDLE_REPORT);
-  const [reportLanguage, setReportLanguage] = useState<LanguageId>('cpp');
+  const [reportLanguage, setReportLanguage] = useState<LanguageId>(incoming?.language ?? 'cpp');
   const [tab, setTab] = useState<TabId>('execution');
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(
+    incoming ? `Opened a copy of “${incoming.title}” from a shared link. It is a draft: nothing is saved to your history unless you save it.` : null,
+  );
+  // the hand-over is used once: drop it from the history entry so a reload starts fresh
+  useEffect(() => {
+    if (incoming) navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [busy, setBusy] = useState<'run' | 'analyze' | null>(null);
   // the saved session last opened (or that failed to open); while it differs from ?session=, one is loading
   const [settledId, setSettledId] = useState<string | null>(null);
@@ -211,7 +216,7 @@ export default function WorkspacePage() {
         setDrafts((d) => ({ ...d, [session.language]: session.sourceCode }));
         setStdin(session.stdin);
         setSave(true);
-        const next = sessionToReport(session);
+        const next = savedToReport(session);
         setReport(next);
         setTab(next.score.state === 'done' && next.score.data.overall !== null ? 'score' : session.execution ? 'execution' : session.staticAnalysis ? 'complexity' : 'quality');
         setNotice(`Opened “${session.title}”. New runs and analyses update this saved session until you edit the code.`);

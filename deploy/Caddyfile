@@ -1,0 +1,28 @@
+# CodeLens behind one origin: the built site and the API under /api, served by Caddy.
+# SITE_ADDRESS is the public host name (Caddy gets and renews its HTTPS certificate), or localhost
+# for a local trial (Caddy's own local certificate authority).
+{$SITE_ADDRESS:localhost} {
+	encode zstd gzip
+
+	# The API sets its own headers (helmet). Request bodies are capped by Express as well.
+	handle /api/* {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy api:4000 {
+			# the API reads the client address for rate limits (TRUST_PROXY=1)
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	handle {
+		root * /srv
+		import /etc/caddy/site.caddy
+		file_server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

@@ -9,6 +9,8 @@ import RegisterPage from './pages/RegisterPage';
 // The workspace carries Monaco; it loads only when it is opened.
 const WorkspacePage = lazy(() => import('./pages/WorkspacePage'));
 const HistoryPage = lazy(() => import('./pages/HistoryPage'));
+// Public: a read-only snapshot someone shared. No account needed.
+const SharePage = lazy(() => import('./pages/SharePage'));
 
 export default function App() {
   return (
@@ -24,6 +26,7 @@ export default function App() {
           <Route path="/register" element={<GuestOnly><RegisterPage /></GuestOnly>} />
           <Route path="/workspace" element={<RequireAuth><WorkspacePage /></RequireAuth>} />
           <Route path="/history" element={<RequireAuth><HistoryPage /></RequireAuth>} />
+          <Route path="/share/:token" element={<SharePage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </Suspense>

@@ -1,6 +1,8 @@
 import { env, executionConfigured, aiConfigured, aiModel } from './config/env.js';
 import { connectDb, disconnectDb } from './config/db.js';
 import { createApp } from './app.js';
+import { drainAnalyses } from './services/analysis/pipeline.js';
+import { gracefulShutdown } from './shutdown.js';
 
 async function main() {
   try {
@@ -20,11 +22,18 @@ async function main() {
   server.requestTimeout = 30_000;
   server.keepAliveTimeout = 5_000;
   server.maxHeadersCount = 100;
-  const shutdown = () => {
-    server.close(() => void disconnectDb().finally(() => process.exit(0)));
+  let stopping = false;
+  const shutdown = (signal: string) => {
+    // a second signal while draining means "stop now"
+    if (stopping) process.exit(1);
+    stopping = true;
+    console.info(`${signal}: no new connections; waiting up to 10 s for requests and analyses in flight`);
+    gracefulShutdown({ server, drain: drainAnalyses, disconnect: disconnectDb, timeoutMs: 10_000 })
+      .catch((err) => console.error(`shutdown: ${err instanceof Error ? err.message : String(err)}`))
+      .finally(() => process.exit(0));
   };
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
 }
 
 void main();

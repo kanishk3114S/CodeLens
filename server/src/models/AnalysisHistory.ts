@@ -19,11 +19,16 @@ const analysisHistorySchema = new Schema(
     // Overall outcome of a full analysis (completed / partial / failed) and why each stage ended as it did.
     analysisStatus: { type: String, enum: ['completed', 'partial', 'failed', null], default: null },
     stageSummary: { type: Schema.Types.Mixed, default: null },
+    // Opt-in read-only sharing (off by default): only a SHA-256 hash of the link's random 256-bit
+    // token is stored, so the database never holds a working link. Revoking clears both fields.
+    shareTokenHash: { type: String, default: null },
+    sharedAt: { type: Date, default: null },
   },
   { timestamps: true, minimize: false },
 );
 
 analysisHistorySchema.index({ userId: 1, createdAt: -1 });
 analysisHistorySchema.index({ userId: 1, language: 1, createdAt: -1 });
+analysisHistorySchema.index({ shareTokenHash: 1 }, { unique: true, partialFilterExpression: { shareTokenHash: { $type: 'string' } } });
 
 export const AnalysisHistory = model('AnalysisHistory', analysisHistorySchema, 'codeSessions');

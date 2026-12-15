@@ -4,7 +4,9 @@
  * placeholder. Suggested code is shown to copy, never applied to the editor.
  */
 import { createContext, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { colorize } from '../components/monaco';
+import { useTheme } from '../lab/util';
 import { safeHighlightHtml } from './safeHtml';
 import type { ReportData, Slot, SlotError } from './model';
 import type {
@@ -34,6 +36,7 @@ const LANGUAGE_LABEL: Record<LanguageId, string> = { cpp: 'C++', python: 'Python
 interface ReportContext {
   language: LanguageId;
   onLine?: (line: number) => void;
+  readOnly?: boolean;
 }
 const Ctx = createContext<ReportContext>({ language: 'cpp' });
 
@@ -45,11 +48,29 @@ interface Props {
   onTabChange: (tab: TabId) => void;
   /** Reveals a line in the editor. */
   onLine?: (line: number) => void;
+  /** A saved snapshot someone shared: parts that were never run read "not in this snapshot", not as next steps. */
+  readOnly?: boolean;
+  /** The session's title, for the downloaded file's name and heading. */
+  title?: string;
 }
 
-export default function Report({ data, capabilities, language, tab, onTabChange, onLine }: Props) {
+export default function Report({ data, capabilities, language, tab, onTabChange, onLine, readOnly, title }: Props) {
   const baseId = useId();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  // Printing (or saving as PDF) shows every section, not only the open tab. flushSync renders them
+  // before the browser lays out the printed page.
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    const before = () => flushSync(() => setPrinting(true));
+    const after = () => setPrinting(false);
+    window.addEventListener('beforeprint', before);
+    window.addEventListener('afterprint', after);
+    return () => {
+      window.removeEventListener('beforeprint', before);
+      window.removeEventListener('afterprint', after);
+    };
+  }, []);
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const last = TABS.length - 1;
@@ -90,9 +111,19 @@ export default function Report({ data, capabilities, language, tab, onTabChange,
       ? { quality: data.ai.data.issues.length, patterns: data.ai.data.patterns.length, optimizations: data.ai.data.optimizations.length }
       : {};
   const hasContent = [data.execution, data.complexity, data.ai, data.score].some((s) => s.state === 'done');
+  // In a shared snapshot, a part that was never run is simply absent, not something to do next.
+  const absent: Record<TabId, boolean> = {
+    execution: data.execution.state === 'idle',
+    complexity: data.complexity.state === 'idle',
+    quality: data.ai.state === 'idle',
+    patterns: data.ai.state === 'idle',
+    optimizations: data.ai.state === 'idle' && data.complexity.state === 'idle',
+    score: data.score.state === 'idle',
+  };
+  const markdown = () => toMarkdown(data, language, title);
 
   return (
-    <Ctx.Provider value={{ language, onLine }}>
+    <Ctx.Provider value={{ language, onLine, readOnly }}>
       <section className="report" aria-label="Report">
         <Overview data={data} language={language} />
         <div className="report__head">
@@ -118,27 +149,49 @@ export default function Report({ data, capabilities, language, tab, onTabChange,
               </button>
             ))}
           </div>
-          {hasContent && <CopyButton label="Copy report" text={() => toMarkdown(data, language)} />}
+          {hasContent && (
+            <div className="report__actions">
+              <CopyButton label="Copy report" text={markdown} />
+              <button type="button" className="btn btn--ghost btn--xs" onClick={() => downloadText(markdown(), reportFileName(title, language), 'text/markdown')}>
+                Download .md
+              </button>
+              <button type="button" className="btn btn--ghost btn--xs" onClick={() => window.print()} title="Print, or save as PDF from the print dialog">
+                Print
+              </button>
+            </div>
+          )}
         </div>
-        {TABS.map((t) => (
-          <div
-            key={t.id}
-            id={`${baseId}-panel-${t.id}`}
-            className="report__panel"
-            role="tabpanel"
-            aria-labelledby={`${baseId}-tab-${t.id}`}
-            hidden={tab !== t.id}
-            tabIndex={0}
-          >
-            {tab === t.id && <SourceNote tab={t.id} />}
-            {tab === t.id && t.id === 'execution' && <ExecutionPanel slot={data.execution} capabilities={capabilities} />}
-            {tab === t.id && t.id === 'complexity' && <ComplexityPanel slot={data.complexity} ai={data.ai.state === 'done' ? data.ai.data : null} />}
-            {tab === t.id && t.id === 'quality' && <QualityPanel slot={data.ai} capabilities={capabilities} />}
-            {tab === t.id && t.id === 'patterns' && <PatternsPanel slot={data.ai} complexity={data.complexity} capabilities={capabilities} />}
-            {tab === t.id && t.id === 'optimizations' && <OptimizationsPanel data={data} capabilities={capabilities} />}
-            {tab === t.id && t.id === 'score' && <ScorePanel slot={data.score} />}
-          </div>
-        ))}
+        {TABS.map((t) => {
+          const shown = printing || tab === t.id;
+          return (
+            <div
+              key={t.id}
+              id={`${baseId}-panel-${t.id}`}
+              className="report__panel"
+              role="tabpanel"
+              aria-labelledby={`${baseId}-tab-${t.id}`}
+              hidden={!shown}
+              tabIndex={0}
+            >
+              {printing && <h2 className="report__print-title">{t.label}</h2>}
+              {shown && <SourceNote tab={t.id} />}
+              {shown && readOnly && absent[t.id] ? (
+                <Empty title="Not in this snapshot">
+                  <p>This part of the analysis was not saved with the session.</p>
+                </Empty>
+              ) : (
+                <>
+                  {shown && t.id === 'execution' && <ExecutionPanel slot={data.execution} capabilities={capabilities} />}
+                  {shown && t.id === 'complexity' && <ComplexityPanel slot={data.complexity} ai={data.ai.state === 'done' ? data.ai.data : null} />}
+                  {shown && t.id === 'quality' && <QualityPanel slot={data.ai} capabilities={capabilities} />}
+                  {shown && t.id === 'patterns' && <PatternsPanel slot={data.ai} complexity={data.complexity} capabilities={capabilities} />}
+                  {shown && t.id === 'optimizations' && <OptimizationsPanel data={data} capabilities={capabilities} />}
+                  {shown && t.id === 'score' && <ScorePanel slot={data.score} />}
+                </>
+              )}
+            </div>
+          );
+        })}
       </section>
     </Ctx.Provider>
   );
@@ -371,12 +424,14 @@ function CopyButton({ text, label = 'Copy' }: { text: string | (() => string); l
 }
 
 /** A code excerpt, syntax-highlighted by Monaco's own tokenizer (which escapes the text). */
-function Excerpt({ code, caption, copy = true }: { code: string; caption?: ReactNode; copy?: boolean }) {
-  const { language } = useContext(Ctx);
+export function Excerpt({ code, caption, copy = true, language: own }: { code: string; caption?: ReactNode; copy?: boolean; language?: LanguageId }) {
+  const ctx = useContext(Ctx);
+  const language = own ?? ctx.language;
+  const theme = useTheme();
   const [html, setHtml] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    colorize(code, language).then(
+    colorize(code, language, theme).then(
       // highlighted markup is used only when it is exactly escaped text in spans; otherwise plain text
       (out) => live && setHtml(safeHighlightHtml(out)),
       () => live && setHtml(null),
@@ -384,7 +439,7 @@ function Excerpt({ code, caption, copy = true }: { code: string; caption?: React
     return () => {
       live = false;
     };
-  }, [code, language]);
+  }, [code, language, theme]);
   return (
     <figure className="excerpt">
       {(caption || copy) && (
@@ -1017,10 +1072,36 @@ function ScorePanel({ slot }: { slot: Slot<ScoreReport> }) {
   );
 }
 
-/* ---------------------------------------------------------------- copy as Markdown */
+/* ---------------------------------------------------------------- copy, download and print */
 
-function toMarkdown(data: ReportData, language: LanguageId): string {
-  const out: string[] = [`# CodeLens report (${LANGUAGE_LABEL[language]})`, ''];
+/** Saves text as a file through a temporary object URL (nothing leaves the browser). */
+function downloadText(text: string, fileName: string, type: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.rel = 'noopener';
+  document.body.append(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function reportFileName(title: string | undefined, language: LanguageId): string {
+  const slug = (title ?? '')
+    .normalize('NFKD')
+    .replace(/[^\w\s-]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '-')
+    .slice(0, 60)
+    .replace(/-+$/, '');
+  return `codelens-${slug || language}-report.md`;
+}
+
+function toMarkdown(data: ReportData, language: LanguageId, title?: string): string {
+  const out: string[] = [`# ${title ? `${title.replace(/[\r\n]+/g, ' ')} · ` : ''}CodeLens report (${LANGUAGE_LABEL[language]})`, ''];
   const s = data.score.state === 'done' ? data.score.data : null;
   out.push(`**Score:** ${s?.overall != null ? `${s.overall.toFixed(1)}/10${s.status === 'provisional' ? ' (provisional)' : ''}` : 'unavailable'}`);
   if (data.execution.state === 'done') {

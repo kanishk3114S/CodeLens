@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
 /** Paths the React app (app.html) handles, each with its sub-paths. vite.config.ts uses the same list. */
-export const APP_ROUTES = ['/login', '/register', '/workspace', '/history'];
+export const APP_ROUTES = ['/login', '/register', '/workspace', '/history', '/share'];
 
 /** The dist/_redirects rules: each app route and its sub-paths rewrite to /app.html with status 200. */
 export function redirectRules() {

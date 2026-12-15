@@ -76,8 +76,13 @@ monaco.editor.defineTheme('codelens-graphite', {
 export const MONACO_LANGUAGE: Record<LanguageId, string> = { cpp: 'cpp', python: 'python', java: 'java', javascript: 'javascript' };
 export const editorTheme = (theme: Theme) => (theme === 'dark' ? 'codelens-graphite' : 'codelens-porcelain');
 
-/** Syntax-highlighted HTML for a code excerpt, from Monaco's tokenizer (which escapes the text). */
-export function colorize(code: string, language: LanguageId): Promise<string> {
+/**
+ * Syntax-highlighted HTML for a code excerpt, from Monaco's tokenizer (which escapes the text). Its token
+ * classes take their colors from Monaco's active theme, so that is set first: a page with no editor
+ * (a shared snapshot) would otherwise color dark-theme excerpts with Monaco's default light theme.
+ */
+export function colorize(code: string, language: LanguageId, theme: Theme): Promise<string> {
+  monaco.editor.setTheme(editorTheme(theme));
   return monaco.editor.colorize(code, MONACO_LANGUAGE[language], { tabSize: 4 });
 }
 

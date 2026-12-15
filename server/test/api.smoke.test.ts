@@ -265,3 +265,17 @@ test('origins: only a development API also accepts the local vite preview origin
   const r = await post('/auth/refresh', {}, { Origin: 'http://localhost:4173' });
   assert.equal(r.status, 403);
 });
+
+test('sharing: turning it on or off needs an account; a malformed link answers 404 and is never cached', async () => {
+  const id = '0123456789abcdef01234567';
+  assert.equal((await call(`/sessions/${id}/share`, { method: 'POST' })).status, 401);
+  assert.equal((await call(`/sessions/${id}/share`, { method: 'DELETE' })).status, 401);
+  for (const token of ['short', 'x'.repeat(44), `${'a'.repeat(42)}!`, '..%2F..%2Fsessions']) {
+    const r = await call(`/shared/${token}`);
+    assert.equal(r.status, 404, token);
+    assert.equal(r.body.error.code, 'not_found');
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+  }
+  const limited = await call('/shared/short');
+  assert.match(limited.headers.get('ratelimit-policy') ?? '', /w=60/, 'the public endpoint has its own per-IP limit');
+});

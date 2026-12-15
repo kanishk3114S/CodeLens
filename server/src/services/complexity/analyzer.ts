@@ -1,14 +1,17 @@
+import { astReady, readStructure } from './ast.js';
 import { balanced, familyOf, innermostLookup, lineOf, matchBracket, pythonBlockEnd, stripCommentsAndStrings, type Family } from './source.js';
 import { cmp, format, LOG, max, mul, N, NLOGN, ONE, SQRT, type Term } from './terms.js';
 
 /**
- * Deterministic, rule-based complexity estimation (PRD 9.2-9.5, Tier 1 and part of Tier 2).
- * It reads loop structure, recursion shape, common library calls and container growth from the source
- * text. It is an estimate, not a parser-backed proof, and every result says how confident it is and why.
- * The module boundary (analyzeComplexity) is where an AST-based analyzer can replace these rules later.
+ * Deterministic complexity estimation (PRD 9.2-9.5, Tier 1 and part of Tier 2).
+ * The program's structure (function and method scopes, loops, comprehensions, call sites, declared
+ * names) comes from a real syntax tree (ast.ts). Rules then read loop bounds, recursion shape, common
+ * library calls and container growth from that structure. It is still an estimate, not a proof, and
+ * every result says how confident it is and why. Code that does not parse cleanly falls back to text
+ * rules for its structure, and the result says so.
  */
 
-export const ANALYZER_VERSION = 'rules-0.3.0';
+export const ANALYZER_VERSION = 'ast-0.4.0';
 
 export type Confidence = 'high' | 'medium' | 'low' | 'inconclusive';
 export interface Estimate {
@@ -60,6 +63,8 @@ interface Loop {
   confidence: Confidence;
   /** A while loop that drains a queue or stack (a BFS/DFS work list). */
   worklist?: boolean;
+  /** A generator expression (from the syntax tree): it builds no collection. */
+  lazy?: boolean;
 }
 
 interface Fn {
@@ -69,6 +74,8 @@ interface Fn {
   bodyEnd: number;
   line: number;
   memoDecorated: boolean;
+  /** Invoked by the language rather than by name (C++ operators, destructors): always reachable. */
+  implicit?: boolean;
 }
 
 interface CallCost {
@@ -529,8 +536,25 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
     return result(none, none, { detected: false, functions: [], stackDepth: null });
   }
 
+  // The structure, from the syntax tree when the code parses cleanly, else from the text rules
+  const ast = readStructure(language, source, text);
+  const tree = ast?.ok ? ast : null;
+  if (!astReady()) {
+    limitations.push('The syntax-tree parser was unavailable, so the structure was read with text rules, which can miss multi-line loop headers, unnamed closures and some call sites.');
+  } else if (ast && !ast.ok) {
+    limitations.push(`The code does not parse cleanly (the first problem is near line ${ast.errorLine}), so its structure was read with text rules instead of the syntax tree.`);
+  }
+
+  const fns: Fn[] = tree ? tree.fns.map((f) => ({ ...f, line: lineOf(text, f.start) })) : findFunctions(text, family, source);
+  // The innermost function around a position: an O(1) lookup, painted once.
+  const fnOf = innermostLookup(fns, text.length);
+
   // Loops, their nesting and their iteration factors
-  const loops = family === 'python' ? findLoopsPython(text) : findLoopsC(text, language);
+  const loops = tree
+    ? tree.loops.map((l) => ({ ...makeLoop(text, l.start, l.bodyStart, l.bodyEnd, l.header, l.kind), lazy: l.lazy }))
+    : family === 'python'
+      ? findLoopsPython(text)
+      : findLoopsC(text, language);
   nest(loops, text.length);
   for (const loop of loops) classifyLoop(loop, family, patterns);
 
@@ -545,7 +569,9 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
     );
     const advancing = vars.find((v) => {
       const resetInOuter = new RegExp(`\\b${reEscape(v)}\\s*=(?!=)`).test(outer.body);
-      const declaredBefore = new RegExp(`\\b${reEscape(v)}\\s*=`).test(text.slice(0, outer.start));
+      // declared earlier in the same function (or at top level): a pointer of another function does not count
+      const scopeStart = fnOf(outer.start)?.bodyStart ?? 0;
+      const declaredBefore = new RegExp(`\\b${reEscape(v)}\\s*=`).test(text.slice(scopeStart, outer.start));
       return !resetInOuter && declaredBefore;
     });
     if (advancing) {
@@ -574,7 +600,6 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
     limitations.push('For graph traversals n stands for V + E (vertices plus edges), assuming each vertex is added to the work list at most once (a visited set).');
   }
 
-  const fns = findFunctions(text, family, source);
   const callCosts = findCallCosts(text, language, family);
   const confidence: { value: Confidence; reasons: string[] } = { value: 'high', reasons: [] };
   const lowerTo = (c: Confidence, why: string) => {
@@ -582,25 +607,30 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
     confidence.value = lower(confidence.value, c);
   };
 
-  // The innermost function or loop around a position: O(1) lookups, painted once.
-  const fnOf = innermostLookup(fns, text.length);
+  // The innermost loop around a position: an O(1) lookup, painted once.
   const innermostLoop = innermostLookup(loops, text.length);
 
-  // One pass over every identifier in the code finds both every mention of a user function (for
-  // reachability, below) and every call to one: a name not preceded by [\w$.] (or preceded by this. /
-  // self. that is not), followed by optional whitespace and "(". A call's position is the start of
-  // its this. / self. prefix when there is one.
+  // One pass over every identifier in the code finds every mention of a user function (for
+  // reachability, below). Calls to one come from the syntax tree: a call of the bare name, or of
+  // this. / self. plus the name (a call on another object is someone else's method). Without a tree,
+  // the same pass finds them as a name not preceded by [\w$.] (or preceded by this. / self. that is
+  // not), followed by optional whitespace and "(". A call's position is the start of its this. /
+  // self. prefix when there is one.
   const fnIndex = new Map<Fn, number>(fns.map((f, i) => [f, i]));
   const byName = new Map<string, Fn[]>();
   for (const f of fns) byName.set(f.name, [...(byName.get(f.name) ?? []), f]);
   const NOT_BEFORE = /[\w$.]/;
   const mentions: Array<{ at: number; targets: Fn[] }> = [];
-  const callSites: Array<{ pos: number; fn: Fn }> = [];
+  const callSites: Array<{ pos: number; fn: Fn; args: string | null }> = [];
+  if (tree) {
+    for (const c of tree.calls) for (const fn of byName.get(c.name) ?? []) callSites.push({ pos: c.pos, fn, args: text.slice(c.argsStart, c.argsEnd) });
+  }
   for (const r of text.matchAll(/[A-Za-z_$][\w$]*/g)) {
     const targets = byName.get(r[0]);
     if (!targets) continue;
     const at = r.index ?? 0;
     mentions.push({ at, targets });
+    if (tree) continue;
     let after = at + r[0].length;
     while (after < text.length && /\s/.test(text[after])) after++;
     if (text[after] !== '(') continue;
@@ -611,7 +641,7 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
     if (pos > 0 && NOT_BEFORE.test(text[pos - 1])) continue;
     for (const f of targets) {
       if (pos === f.start || (pos >= f.start && pos < f.bodyStart)) continue; // the definition
-      callSites.push({ pos, fn: f });
+      callSites.push({ pos, fn: f, args: null });
     }
   }
   // User-function calls (other than self-calls), by function then position
@@ -627,7 +657,9 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
   const unsupported: string[] = [];
 
   for (const f of fns) {
-    const calls = selfCalls(text, f);
+    const calls = tree
+      ? userCalls.filter((c) => c.fn === f && c.pos >= f.bodyStart && c.pos < f.bodyEnd).map((c) => ({ pos: c.pos, args: c.args ?? '' }))
+      : selfCalls(text, f);
     if (!calls.length) continue;
     recursiveNames.push(f.name);
     const body = text.slice(f.bodyStart, f.bodyEnd);
@@ -822,7 +854,7 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
   for (const to of fns) for (const from of mentionedIn.get(to)!) mentionsBy.set(from, [...(mentionsBy.get(from) ?? []), to]);
   const referencedByOther = new Set<Fn>();
   for (const [from, tos] of mentionsBy) if (from) for (const to of tos) if (to !== from) referencedByOther.add(to);
-  const entries = fns.filter((f) => /^main$/i.test(f.name) || refersTo(null, f));
+  const entries = fns.filter((f) => /^main$/i.test(f.name) || f.implicit || refersTo(null, f));
   const roots = entries.length ? entries : fns.filter((f) => !referencedByOther.has(f));
   const reachable = new Set<Fn>();
   const queue = roots.length ? [...roots] : [...fns]; // a cycle with no way in: count everything
@@ -937,8 +969,25 @@ export function analyzeComplexity(language: string, source: string): ComplexityR
     }
   }
 
+  // Whether a use of `name` at usePos refers to the variable declared at declPos: the use must sit in
+  // the declaring function (or one nested in it), with no closer function declaring its own `name`
+  // (a parameter or local of the same name shadows it). Without a syntax tree only the nesting is checked.
+  const declaredIn = new Map<string, Set<Fn | null>>();
+  for (const d of tree?.decls ?? []) {
+    const set = declaredIn.get(d.name) ?? new Set<Fn | null>();
+    set.add(fnOf(d.pos));
+    declaredIn.set(d.name, set);
+  }
+  const sameVariable = (name: string, declPos: number, usePos: number): boolean => {
+    const home = fnOf(declPos);
+    for (let f = fnOf(usePos); f !== home; f = fnOf(f.start)) {
+      if (!f || declaredIn.get(name)?.has(f)) return false;
+    }
+    return true;
+  };
+
   // Auxiliary space
-  const space = analyzeSpace(text, language, loops, fns, recursion, innermostLoop);
+  const space = analyzeSpace(text, language, loops, fns, recursion, innermostLoop, sameVariable);
   let spaceTerm = space.term;
   let spaceReason = space.reason;
   let spaceConf = space.confidence;
@@ -1040,6 +1089,7 @@ function analyzeSpace(
   fns: Fn[],
   recursion: Map<Fn, unknown>,
   innermostLoop: (pos: number) => Loop | null,
+  sameVariable: (name: string, declPos: number, usePos: number) => boolean,
 ): { term: Term; reason: string; confidence: Confidence; items: SpaceItem[] } {
   const found: Array<{ term: Term; line: number; detail: string; conf: Confidence }> = [];
   const add = (pos: number, term: Term, detail: string, conf: Confidence = 'high') => found.push({ term, line: lineOf(text, pos), detail, conf });
@@ -1080,7 +1130,15 @@ function analyzeSpace(
     for (const l of loops) {
       if (l.kind !== 'comprehension') continue;
       if (found.some((f) => f.line === l.line)) continue;
-      add(l.start, l.factor, 'a list or set built by a comprehension', 'medium');
+      // A generator expression yields one item at a time; a later for clause of the same
+      // comprehension is counted with its first clause, whose size is the product of all of them.
+      if (l.lazy) continue;
+      if (l.parent?.kind === 'comprehension' && l.parent.bodyEnd === l.bodyEnd) continue;
+      let size = l.factor;
+      for (let c = l.children.find((x) => x.kind === 'comprehension' && x.bodyEnd === l.bodyEnd); c; c = c.children.find((x) => x.kind === 'comprehension' && x.bodyEnd === c!.bodyEnd)) {
+        size = mul(size, c.factor);
+      }
+      add(l.start, size, 'a list or set built by a comprehension', 'medium');
     }
     const copies = /\bsorted\s*\(|\blist\s*\(\s*\w|\w\[[^\]\n]*:[^\]\n]*\]/g;
     while ((m = copies.exec(text))) add(m.index, N, 'a copy of a sequence', 'medium');
@@ -1117,6 +1175,7 @@ function analyzeSpace(
     );
     let g: RegExpExecArray | null;
     while ((g = grow.exec(text))) {
+      if (!sameVariable(name, m.index, g.index)) continue;
       const inLoop = innermostLoop(g.index);
       const inRec = fns.some((f) => recursion.has(f) && g!.index >= f.bodyStart && g!.index < f.bodyEnd);
       // A loop grows the container with the input if it, or any loop around it, runs a growing

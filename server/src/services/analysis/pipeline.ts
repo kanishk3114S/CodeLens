@@ -67,6 +67,30 @@ const MAX_ACTIVE_PER_USER = 2;
 
 const jobs = new Map<string, Job>();
 const isActive = (j: Job) => j.status === 'queued' || j.status === 'running';
+let draining = false;
+
+/** How many analyses are queued or running in this process. */
+export const activeAnalysisCount = (): number => [...jobs.values()].filter(isActive).length;
+
+/**
+ * Graceful shutdown: refuses new analyses from now on and resolves once every running one has
+ * finished (and saved, when it was asked to), or once `timeoutMs` has passed. Resolves to the number
+ * still running at that point, which the caller logs; it never rejects.
+ */
+export async function drainAnalyses(timeoutMs: number): Promise<number> {
+  draining = true;
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    const active = activeAnalysisCount();
+    if (active === 0 || Date.now() >= until) return active;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+/** Tests only: accept analyses again after a drain. */
+export function resumeAnalysesForTests(): void {
+  draining = false;
+}
 
 function purge(now = Date.now()) {
   for (const [id, j] of jobs) if (j.finishedAt !== null && now - j.finishedAt > JOB_TTL_MS) jobs.delete(id);
@@ -96,6 +120,7 @@ export function startAnalysis(
   opts: { requestId?: string; idempotencyKey?: string } = {},
 ): { job: PublicAnalysis; reused: boolean } {
   purge();
+  if (draining) throw new AppError(503, 'shutting_down', 'The server is restarting. Please try again in a moment.');
   const { requestId } = opts;
   const idempotencyKey = opts.idempotencyKey ?? null;
   const fp = fingerprint(userId, input);
