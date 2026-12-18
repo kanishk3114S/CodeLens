@@ -4,6 +4,7 @@ import { createApp, siteFromEnv } from './app.js';
 import type { SiteFiles } from './site.js';
 import { drainAnalyses } from './services/analysis/pipeline.js';
 import { gracefulShutdown } from './shutdown.js';
+import { applyServerTimeouts } from './http.js';
 
 async function main() {
   // check the built client before anything else, so a broken deploy fails at once and says why
@@ -27,12 +28,10 @@ async function main() {
     console.info(`  execution: ${executionConfigured ? 'judge0' : 'not configured (runs answer 503)'}`);
     console.info(`  AI review: ${aiConfigured ? `${env.AI_PROVIDER}, ${aiModel}` : 'not configured (reviews answer 503)'}`);
   });
-  // Slow or stalled clients cannot hold connections open: headers within 15 s, the whole request
-  // within 30 s (bodies are at most 320 KB). Responses may take longer (AI, benchmarks); that is not limited here.
-  server.headersTimeout = 15_000;
-  server.requestTimeout = 30_000;
-  server.keepAliveTimeout = 5_000;
-  server.maxHeadersCount = 100;
+  // Short timeouts for direct clients; longer than the proxy's idle timeout behind one (Render),
+  // or the proxy reuses connections Node has closed and answers 502 (see http.ts).
+  // Render sets RENDER=true on its services, so this holds even if TRUST_PROXY was left at 0 there.
+  applyServerTimeouts(server, env.TRUST_PROXY > 0 || process.env.RENDER === 'true');
   let stopping = false;
   const shutdown = (signal: string) => {
     // a second signal while draining means "stop now"
